@@ -8,6 +8,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/falc0n-researcher/depfuse-oss/internal/safefile"
 	"github.com/falc0n-researcher/depfuse-oss/pkg/models"
 )
 
@@ -44,7 +45,7 @@ func Load(scanRoot string) (Rules, error) {
 	dir := root
 	for {
 		path := filepath.Join(dir, fileName)
-		if data, err := os.ReadFile(path); err == nil {
+		if data, err := safefile.Read(path, safefile.MaxConfig); err == nil {
 			var f File
 			if err := yaml.Unmarshal(data, &f); err != nil {
 				return Rules{}, fmt.Errorf("%s: %w", path, err)
@@ -119,12 +120,17 @@ func packageMatches(spec string, comp models.Component) bool {
 	return strings.EqualFold(comp.Name, spec)
 }
 
-// Apply marks matching findings as suppressed.
+// Apply marks matching findings as suppressed. A compromised version is
+// never hidden: the rule is noted on the finding and it stays active.
 func Apply(findings []models.Finding, rules Rules) []models.Finding {
 	out := make([]models.Finding, len(findings))
 	copy(out, findings)
 	for i := range out {
 		if reason, ok := rules.Match(out[i]); ok {
+			if out[i].Classification.Signals.Malicious {
+				out[i].VerdictReason += fmt.Sprintf(" (ignore rule not applied to a compromised version: %s)", reason)
+				continue
+			}
 			out[i].Suppressed = true
 			out[i].SuppressionReason = reason
 		}

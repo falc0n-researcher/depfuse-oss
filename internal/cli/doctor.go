@@ -48,7 +48,7 @@ func runDoctor(w io.Writer, flags *globalFlags, ciMode bool) (int, error) {
 	ui.MetaLine(w, "Reports", home+"/report.html")
 
 	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
-		fmt.Fprintf(w, "    %s\n", ui.Dim(w, "intel.db not found — first scan extracts embedded snapshot, or run `depfuse collect`"))
+		fmt.Fprintf(w, "    %s\n", ui.Dim(w, "intel.db not found — the first scan fetches the daily bundle (or extracts the embedded snapshot when offline)"))
 	} else {
 		store, err := intel.Open(dbPath)
 		if err != nil {
@@ -60,17 +60,22 @@ func runDoctor(w io.Writer, flags *globalFlags, ciMode bool) (int, error) {
 			stats, _ := store.Stats()
 			if has {
 				age := "unknown age"
-				stale := false
 				if !collected.IsZero() {
-					since := time.Since(collected)
-					age = formatAge(since)
-					stale = since > intel.CollectTTL()
+					age = formatAge(time.Since(collected))
 				}
-				fmt.Fprintf(w, "    %s version %s · %d artifacts · collected %s ago\n",
-					ui.Dim(w, "ok"), store.Version(), stats.Total, age)
-				if stale {
-					fmt.Fprintf(w, "    %s intel is older than %s — next scan will auto-refresh feeds\n",
-						ui.Dim(w, "●"), intel.FormatCollectTTL(intel.CollectTTL()))
+				kind := "collected"
+				if store.DBSource() == intel.SourceBundle {
+					kind = "daily bundle built"
+				}
+				fmt.Fprintf(w, "    %s version %s · %d artifacts · %s %s ago\n",
+					ui.Dim(w, "ok"), store.Version(), stats.Total, kind, age)
+				switch {
+				case store.DBSource() == intel.SourceBundle:
+					fmt.Fprintf(w, "    %s scans refresh the bundle when it is older than a day\n", ui.Dim(w, "●"))
+				case store.HasOSVNPM() && !store.HasMalwareRecords():
+					fmt.Fprintf(w, "    %s no malware records — this database predates compromised-version detection; rerun `depfuse collect`\n", ui.Danger(w, "✗"))
+				default:
+					fmt.Fprintf(w, "    %s your own collect database: never auto-replaced, rerun `depfuse collect` to refresh\n", ui.Dim(w, "●"))
 				}
 			} else {
 				fmt.Fprintf(w, "    %s\n", ui.Dim(w, "empty — run `depfuse collect`"))
@@ -79,8 +84,14 @@ func runDoctor(w io.Writer, flags *globalFlags, ciMode bool) (int, error) {
 	}
 
 	fmt.Fprintf(w, "\n  %s\n", ui.Bold(w, "Environment"))
-	fmt.Fprintf(w, "    %s auto-refresh when intel.db is older than %s\n",
-		ui.Dim(w, "●"), intel.FormatCollectTTL(intel.CollectTTL()))
+	switch {
+	case intel.OfflineFromEnv():
+		fmt.Fprintf(w, "    %s DEPFUSE_OFFLINE=1 — no network use at all\n", ui.Dim(w, "●"))
+	case intel.OnlineFromEnv():
+		fmt.Fprintf(w, "    %s DEPFUSE_ONLINE=1 — package names and versions are sent to OSV and npm\n", ui.Dim(w, "●"))
+	default:
+		fmt.Fprintf(w, "    %s local matching — nothing about scanned projects leaves this machine\n", ui.Dim(w, "●"))
+	}
 	token := strings.TrimSpace(os.Getenv("DEPFUSE_VULNCHECK_TOKEN"))
 	if token == "" {
 		token = strings.TrimSpace(os.Getenv("VULNCHECK_TOKEN"))
@@ -88,7 +99,7 @@ func runDoctor(w io.Writer, flags *globalFlags, ciMode bool) (int, error) {
 	if token != "" {
 		fmt.Fprintf(w, "    %s VulnCheck token set (full `collect`)\n", ui.Dim(w, "●"))
 	} else {
-		fmt.Fprintf(w, "    %s no VulnCheck token — `collect` needs DEPFUSE_VULNCHECK_TOKEN\n", ui.Dim(w, "○"))
+		fmt.Fprintf(w, "    %s no VulnCheck token — optional; only `depfuse collect` uses it\n", ui.Dim(w, "○"))
 	}
 
 	fmt.Fprintf(w, "\n  %s\n", ui.Bold(w, "Decision memory"))
@@ -128,7 +139,7 @@ func runDoctorCI(w io.Writer, dbPath string) (int, error) {
 		problems++
 	}
 	if problems > 0 {
-		fmt.Fprintf(w, "\n  %s\n\n", ui.Danger(w, fmt.Sprintf("%d CI issue(s) — see docs/arsenal/operator-sheet.md", problems)))
+		fmt.Fprintf(w, "\n  %s\n\n", ui.Danger(w, fmt.Sprintf("%d CI issue(s) — see https://falc0n-researcher.github.io/depfuse-oss/usage/#ci", problems)))
 	} else {
 		fmt.Fprintf(w, "    %s CI intel setup looks pinned and deterministic\n\n", ui.Dim(w, "●"))
 	}

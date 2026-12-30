@@ -1,0 +1,55 @@
+# Builds the daily intel bundle that scans download on first use.
+# Sources: OSV npm export (advisories and malware records), CISA KEV, EPSS.
+# Published to the rolling `intel-bundle` release with a .sha256 file that
+# clients check before swapping it in.
+name: intel-bundle
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: intel-bundle
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.25.x"
+
+      - name: Download sources
+        run: |
+          set -euo pipefail
+          mkdir -p src
+          curl -fsSL --retry 3 -o src/osv-npm-all.zip https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip
+          curl -fsSL --retry 3 -o src/cisa-kev.json https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
+          curl -fsSL --retry 3 -o src/epss.csv.gz https://epss.empiricalsecurity.com/epss_scores-current.csv.gz
+          curl -fsSL --retry 3 -o src/nuclei-cves.json https://raw.githubusercontent.com/projectdiscovery/nuclei-templates/main/cves.json
+          curl -fsSL --retry 3 -o src/msf-modules.json https://raw.githubusercontent.com/rapid7/metasploit-framework/master/db/modules_metadata_base.json
+          ls -la src
+
+      - name: Build bundle
+        run: go run ./cmd/build-bundle -osv src/osv-npm-all.zip -kev src/cisa-kev.json -epss src/epss.csv.gz -nuclei src/nuclei-cves.json -metasploit src/msf-modules.json -out dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat dist/manifest.json
+          gh release view intel-bundle >/dev/null 2>&1 || \
+            gh release create intel-bundle --title "Daily intel bundle" --notes "Rebuilt daily by .github/workflows/intel-bundle.yml. Scans fetch it automatically." --latest=false
+          # The bundle goes first and the checksum last: a client that sees the
+          # new .sha256 always finds the matching bundle.
+          gh release upload intel-bundle dist/intel-bundle.db.gz dist/manifest.json --clobber
+          gh release upload intel-bundle dist/intel-bundle.db.gz.sha256 --clobber

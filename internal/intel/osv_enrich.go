@@ -6,24 +6,30 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/falc0n-researcher/depfuse-oss/internal/semver"
 	"github.com/falc0n-researcher/depfuse-oss/pkg/models"
 )
 
 const osvVulnURL = "https://api.osv.dev/v1/vulns/"
 
 type osvVulnFull struct {
-	ID         string         `json:"id"`
-	Summary    string         `json:"summary"`
-	Details    string         `json:"details"`
-	Published  string         `json:"published"`
-	Aliases    []string       `json:"aliases"`
-	Severity   []osvSeverity  `json:"severity"`
-	Affected   []osvAffected  `json:"affected"`
-	References []osvReference `json:"references"`
+	ID               string         `json:"id"`
+	Summary          string         `json:"summary"`
+	Details          string         `json:"details"`
+	Published        string         `json:"published"`
+	Aliases          []string       `json:"aliases"`
+	Severity         []osvSeverity  `json:"severity"`
+	Affected         []osvAffected  `json:"affected"`
+	References       []osvReference `json:"references"`
+	DatabaseSpecific struct {
+		CWEIDs []string `json:"cwe_ids"`
+	} `json:"database_specific"`
 }
 
 type osvSeverity struct {
@@ -88,9 +94,10 @@ func enrichVulnRecords(ctx context.Context, s *Store, baseURL string, cves []str
 	synced := 0
 	var firstErr error
 
+	var errMu sync.Mutex
 	recordErr := func(e error) {
-		mu.Lock()
-		defer mu.Unlock()
+		errMu.Lock()
+		defer errMu.Unlock()
 		if firstErr == nil {
 			firstErr = e
 		}
@@ -112,13 +119,19 @@ func enrichVulnRecords(ctx context.Context, s *Store, baseURL string, cves []str
 				if len(payload) == 0 {
 					continue
 				}
-				if err := s.storeOSVVulnPayload(j.cve, payload); err != nil {
+				// Fetch in parallel, write one at a time: concurrent SQLite
+				// writers fail with "database is locked", which dropped
+				// records without a word.
+				mu.Lock()
+				err = s.storeOSVVulnPayload(j.cve, payload)
+				if err == nil {
+					synced++
+				}
+				mu.Unlock()
+				if err != nil {
 					recordErr(err)
 					continue
 				}
-				mu.Lock()
-				synced++
-				mu.Unlock()
 			}
 		}()
 	}
@@ -197,15 +210,16 @@ ON CONFLICT(id) DO UPDATE SET
 		return err
 	}
 
-	if err := s.putOSVVulnCache(canonical, payload); err != nil {
+	// A record always owns its own id's cache entry. Other ids (canonical
+	// CVE, the id it was fetched by, aliases) only point at it until their
+	// own record arrives: the CVE record for a GHSA must not overwrite the
+	// GHSA record, which carries the npm fix versions.
+	if err := s.putOSVVulnCache(rec.ID, payload); err != nil {
 		return err
 	}
-	if fetchID != canonical {
-		_ = s.putOSVVulnCache(fetchID, payload)
-	}
-	for _, alias := range rec.Aliases {
-		if alias != canonical && alias != fetchID {
-			_ = s.putOSVVulnCache(alias, payload)
+	for _, id := range append([]string{canonical, fetchID}, rec.Aliases...) {
+		if id != "" && id != rec.ID {
+			_ = s.putOSVVulnCacheAlias(id, payload)
 		}
 	}
 	return nil
@@ -232,7 +246,8 @@ func EnrichCveMatch(ctx context.Context, s *Store, m *models.CveMatch, offline b
 		merged = true
 	}
 
-	if len(m.FixedVersions) == 0 || strings.TrimSpace(m.Summary) == "" {
+	// Offline (local) scans never reach the network from here.
+	if !offline && (len(m.FixedVersions) == 0 || strings.TrimSpace(m.Summary) == "") {
 		for _, id := range enrichmentLookupIDs(*m) {
 			if len(m.FixedVersions) > 0 && strings.TrimSpace(m.Summary) != "" {
 				break
@@ -341,6 +356,9 @@ func mergeOSVPayload(m models.CveMatch, payload []byte) models.CveMatch {
 		return m
 	}
 
+	if models.MaliciousAdvisory(v.ID, v.Summary, v.Aliases, v.DatabaseSpecific.CWEIDs) {
+		m.Malicious = true
+	}
 	if v.Summary != "" {
 		m.Summary = v.Summary
 	}
@@ -404,6 +422,12 @@ func mergeOSVPayload(m models.CveMatch, payload []byte) models.CveMatch {
 	for f := range fixedSet {
 		m.FixedVersions = append(m.FixedVersions, f)
 	}
+	sort.Slice(m.FixedVersions, func(i, j int) bool {
+		if c := semver.CompareStr(m.FixedVersions[i], m.FixedVersions[j]); c != 0 {
+			return c < 0
+		}
+		return m.FixedVersions[i] < m.FixedVersions[j]
+	})
 
 	pkgMap := map[string]models.AffectedPackage{}
 	for _, aff := range v.Affected {
@@ -412,38 +436,72 @@ func mergeOSVPayload(m models.CveMatch, payload []byte) models.CveMatch {
 		}
 		key := aff.Package.Ecosystem + "\x00" + aff.Package.Name
 		fix := fixedVersionForAffected(aff)
-		if existing, ok := pkgMap[key]; ok {
-			if fix != "" && existing.FixedVersion == "" {
-				existing.FixedVersion = fix
-				pkgMap[key] = existing
-			}
-			continue
+		p, ok := pkgMap[key]
+		if !ok {
+			p = models.AffectedPackage{Name: aff.Package.Name, Ecosystem: aff.Package.Ecosystem}
 		}
-		pkgMap[key] = models.AffectedPackage{
-			Name:         aff.Package.Name,
-			Ecosystem:    aff.Package.Ecosystem,
-			FixedVersion: fix,
+		if p.FixedVersion == "" {
+			p.FixedVersion = fix
 		}
+		p.FixedVersions = appendFixes(p.FixedVersions, aff)
+		pkgMap[key] = p
 	}
 	m.AffectedPackages = m.AffectedPackages[:0]
 	for _, p := range pkgMap {
+		sortVersions(p.FixedVersions)
 		m.AffectedPackages = append(m.AffectedPackages, p)
 	}
+	sort.Slice(m.AffectedPackages, func(i, j int) bool {
+		a, b := m.AffectedPackages[i], m.AffectedPackages[j]
+		if a.Ecosystem != b.Ecosystem {
+			return a.Ecosystem < b.Ecosystem
+		}
+		return a.Name < b.Name
+	})
 
+	// Existing references keep their order; new ones follow in OSV order.
 	refSet := map[string]bool{}
+	refs := make([]string, 0, len(m.References)+len(v.References))
 	for _, r := range m.References {
-		refSet[r] = true
-	}
-	for _, r := range v.References {
-		if r.URL != "" {
-			refSet[r.URL] = true
+		if !refSet[r] {
+			refSet[r] = true
+			refs = append(refs, r)
 		}
 	}
-	m.References = m.References[:0]
-	for u := range refSet {
-		m.References = append(m.References, u)
+	for _, r := range v.References {
+		if r.URL != "" && !refSet[r.URL] {
+			refSet[r.URL] = true
+			refs = append(refs, r.URL)
+		}
 	}
+	m.References = refs
 	return m
+}
+
+// appendFixes adds every version fix in aff's ranges (one per affected
+// branch) to fixes, skipping duplicates and commit hashes.
+func appendFixes(fixes []string, aff osvAffected) []string {
+	for _, rng := range aff.Ranges {
+		if rng.Type == "GIT" {
+			continue
+		}
+		for _, ev := range rng.Events {
+			if !isVersionFix(ev.Fixed) || slices.Contains(fixes, ev.Fixed) {
+				continue
+			}
+			fixes = append(fixes, ev.Fixed)
+		}
+	}
+	return fixes
+}
+
+func sortVersions(vs []string) {
+	sort.Slice(vs, func(i, j int) bool {
+		if c := semver.CompareStr(vs[i], vs[j]); c != 0 {
+			return c < 0
+		}
+		return vs[i] < vs[j]
+	})
 }
 
 func fixedVersionForAffected(aff osvAffected) string {
@@ -477,6 +535,21 @@ func (s *Store) getOSVVulnCache(id string) ([]byte, error) {
 		return nil, err
 	}
 	return []byte(payload), nil
+}
+
+// putOSVVulnCacheAlias points id at another record's payload, unless id's
+// entry already holds id's own record, which it never replaces.
+func (s *Store) putOSVVulnCacheAlias(id string, payload []byte) error {
+	if len(payload) == 0 || id == "" {
+		return nil
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, err := s.db.Exec(`
+INSERT INTO osv_vuln_cache(cve, fetched_at, payload) VALUES(?,?,?)
+ON CONFLICT(cve) DO UPDATE SET fetched_at=excluded.fetched_at, payload=excluded.payload
+WHERE COALESCE(json_extract(osv_vuln_cache.payload, '$.id'), '') != osv_vuln_cache.cve`,
+		id, now, string(payload))
+	return err
 }
 
 func (s *Store) putOSVVulnCache(id string, payload []byte) error {

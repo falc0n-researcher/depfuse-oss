@@ -3,8 +3,10 @@ package ui
 import (
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 )
 
 // Depfuse terminal palette (warm security-tool aesthetic).
@@ -136,4 +138,13 @@ func badgeStyled(w io.Writer, label string, s lipgloss.Style) string {
 		return label
 	}
 	return s.Render(label)
+}
+
+// DEPFUSE_COLOR=1 forces color when output is not a terminal (recordings,
+// CI logs). lipgloss detects the profile from the terminal on its own, so
+// it is told too, or styled text would come out plain.
+func init() {
+	if os.Getenv("DEPFUSE_COLOR") == "1" && os.Getenv("DEPFUSE_NO_COLOR") == "" {
+		lipgloss.SetColorProfile(termenv.ANSI256)
+	}
 }

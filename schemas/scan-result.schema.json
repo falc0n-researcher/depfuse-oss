@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "scan-result.schema.json",
   "title": "ScanResult",
-  "description": "Top-level `depfuse scan --format json` output. Depfuse classifies public exploit evidence for pinned npm dependencies; it does not assess whether a CVE is reachable in application code (see the `scopeBoundary` note in each finding's briefing).",
+  "description": "Top-level `depfuse scan --format json` output. Depfuse classifies public exploit evidence for pinned npm dependencies and, for project scans, checks whether application code reaches each advisory's vulnerable functions (tier-2 reachability). Verdicts combine the two. With SOURCE_DATE_EPOCH set, output is byte-for-byte reproducible for the same input and intelligence snapshot.",
   "type": "object",
   "required": ["schemaVersion", "meta", "summary", "findings"],
   "properties": {
@@ -56,18 +56,105 @@
               "description": "Packages present with no tracked parent in the dependency graph (optional/peer deps) — scanned, but not shown in the dependency-path tree."
             },
             "snapshotMode": {
-              "enum": ["online", "full-offline-db", "embedded-snapshot"],
+              "enum": ["online", "daily-bundle", "full-offline-db", "embedded-snapshot"],
               "description": "'embedded-snapshot' means only weaponized (KEV/Nuclei/Metasploit/ExploitDB/PoC/EPSS>=0.05) advisories are indexed — quiet advisories are not covered until `depfuse collect` runs."
             },
             "message": { "type": "string" }
           }
         },
-        "inputMode": { "enum": ["cve"] }
+        "inputMode": { "enum": ["cve"] },
+        "reachability": {
+          "type": "object",
+          "description": "How the reachability pass ran, for reproducibility",
+          "required": ["analyzer", "symbolsVersion", "symbolsHash", "filesParsed", "filesFailed"],
+          "properties": {
+            "analyzer": { "type": "string" },
+            "symbolsVersion": { "type": "string" },
+            "conditionsVersion": { "type": "string", "description": "Version of the advisory condition data" },
+            "symbolsHash": { "type": "string" },
+            "filesParsed": { "type": "integer", "minimum": 0 },
+            "filesFailed": { "type": "integer", "minimum": 0 },
+            "failedFiles": { "type": "array", "items": { "type": "string" } },
+            "message": { "type": "string" }
+          }
+        },
+        "role": {
+          "type": "object",
+          "description": "What the scanned project is for, when its manifest makes it obvious. A label for reports; it never changes a verdict.",
+          "required": ["kind", "reason"],
+          "properties": {
+            "kind": { "enum": ["docs-site", "release-tooling"] },
+            "reason": { "type": "string" }
+          }
+        },
+        "project": {
+          "type": "object",
+          "description": "The scanned application, from its root package.json; the product in OpenVEX statements",
+          "required": ["name", "purl"],
+          "properties": {
+            "name": { "type": "string" },
+            "version": { "type": "string" },
+            "purl": { "type": "string" }
+          }
+        },
+        "projects": {
+          "type": "array",
+          "description": "Each project of a multi-project scan (several lockfiles or inputs); absent for a single project. Findings name their project by label.",
+          "items": {
+            "type": "object",
+            "required": ["label", "path", "componentCount", "summary"],
+            "properties": {
+              "label": { "type": "string", "description": "<input>/<path inside it>" },
+              "path": { "type": "string" },
+              "project": { "type": "object" },
+              "role": { "type": "object" },
+              "componentCount": { "type": "integer", "minimum": 0 },
+              "summary": { "type": "object" },
+              "coverage": { "type": "string" },
+              "error": { "type": "string", "description": "Set when the project could not be scanned; the combined coverage is then incomplete" }
+            }
+          }
+        },
+        "skippedLockfiles": {
+          "type": "array",
+          "description": "Lockfiles a multi-project search found but did not scan (vendored code, test fixtures, no package.json)",
+          "items": {
+            "type": "object",
+            "required": ["path", "reason"],
+            "properties": { "path": { "type": "string" }, "reason": { "type": "string" } }
+          }
+        },
+        "verdictPolicy": {
+          "type": "object",
+          "description": "The rules behind every verdict in this scan",
+          "required": ["epssThreshold", "weaponized", "suppressed", "unresolved"],
+          "properties": {
+            "epssThreshold": { "type": "number" },
+            "compromised": { "type": "string" },
+            "weaponized": { "type": "string" },
+            "conditional": { "type": "string" },
+            "suppressed": { "type": "string" },
+            "unresolved": { "type": "string" }
+          }
+        },
+        "feeds": {
+          "type": "array",
+          "description": "Intelligence feeds pinned for this scan",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string" },
+              "lastSuccessAt": { "type": "string" },
+              "contentSha256": { "type": "string" }
+            }
+          }
+        }
       }
     },
     "summary": {
       "type": "object",
-      "required": ["total", "p0", "p1", "p2", "p3", "p4", "fixNow", "fixSoon", "ok"],
+      "required": ["total", "p0", "p1", "p2", "p3", "p4", "fixNow", "review", "suppressed"],
       "properties": {
         "total": { "type": "integer" },
         "p0": { "type": "integer" },
@@ -76,8 +163,26 @@
         "p3": { "type": "integer" },
         "p4": { "type": "integer" },
         "fixNow": { "type": "integer" },
-        "fixSoon": { "type": "integer" },
-        "ok": { "type": "integer" }
+        "review": { "type": "integer" },
+        "suppressed": { "type": "integer", "description": "Findings with the SUPPRESSED verdict (not reached, or development-only without exploit evidence). Unrelated to the top-level `suppressed` array, which lists findings ignored via .depfuseignore." },
+        "funnel": {
+          "type": "object",
+          "description": "Two-stage triage funnel over project-scan findings: flagged = reachable + potentiallyReachable + notReached + devOnly; fixNow is (reachable or devOnly) ∩ weaponized, plus compromised.",
+          "required": ["flagged", "reachable", "potentiallyReachable", "notReached", "weaponized", "fixNow"],
+          "properties": {
+            "flagged": { "type": "integer", "minimum": 0 },
+            "reachable": { "type": "integer", "minimum": 0 },
+            "potentiallyReachable": { "type": "integer", "minimum": 0 },
+            "notReached": { "type": "integer", "minimum": 0 },
+            "weaponized": { "type": "integer", "minimum": 0, "description": "Findings with a weaponization signal, regardless of reachability" },
+            "fixNow": { "type": "integer", "minimum": 0 },
+            "compromised": { "type": "integer", "minimum": 0, "description": "FIX NOW findings for versions published with malicious code; never counted as notReached or devOnly" },
+            "devOnly": { "type": "integer", "minimum": 0, "description": "Findings on packages npm's lockfile marks as development-only (left out of npm ci --omit=dev)" },
+            "devOnlyFixNow": { "type": "integer", "minimum": 0, "description": "devOnly findings that stay FIX NOW because they are weaponized" },
+            "devOnlyReview": { "type": "integer", "minimum": 0, "description": "devOnly findings in REVIEW: weaponized, but the project does not meet the advisory's condition" },
+            "conditionNotMet": { "type": "integer", "minimum": 0, "description": "Weaponized findings that are REVIEW because the project does not meet the condition the advisory states" }
+          }
+        }
       }
     },
     "findings": {

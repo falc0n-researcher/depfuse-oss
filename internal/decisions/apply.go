@@ -32,6 +32,14 @@ func Apply(store *intel.Store, findings []models.Finding, file File) (active, ac
 
 		switch d.Decision {
 		case models.DecisionAcceptedRisk, models.DecisionNotApplicable:
+			if f.Classification.Signals.Malicious {
+				// A compromised version cannot be accepted: there is no
+				// exposure condition that makes attacker code safe to ship.
+				f.DecisionReason = d.Reason
+				f.VerdictReason += fmt.Sprintf(" (%s decision not applied to a compromised version: %s)", d.Decision, d.Reason)
+				active = append(active, f)
+				break
+			}
 			if reopen {
 				f.Reopened = true
 				f.DecisionReason = d.Reason

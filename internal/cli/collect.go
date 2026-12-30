@@ -19,7 +19,7 @@ func newCollectCmd(flags *globalFlags) *cobra.Command {
 		Use:     "collect",
 		GroupID: "intel",
 		Short:   "Fetch intelligence feeds into the local database",
-		Long:    "Downloads VulnCheck KEV, Metasploit, Exploit-DB, Nuclei, PoC metadata, EPSS, and OSV advisories into ~/.depfuse/intel.db. Scan/package/cve auto-refresh when the DB is older than 4 hours; use collect to force a refresh. Requires DEPFUSE_VULNCHECK_TOKEN (or VULNCHECK_TOKEN in .env).",
+		Long:    "Downloads VulnCheck KEV, Metasploit, Exploit-DB, Nuclei, PoC metadata, EPSS, and OSV advisories into ~/.depfuse/intel.db. Optional: scans use the daily bundle without it. A collected database is used instead of the bundle and never overwritten, so rerun collect to refresh it (or delete it to go back to the bundle). VulnCheck KEV needs DEPFUSE_VULNCHECK_TOKEN (or VULNCHECK_TOKEN in .env).",
 		PreRunE: func(cmd *cobra.Command, args []string) error {
 			return validateFormat(flags.format, formatsCollect)
 		},

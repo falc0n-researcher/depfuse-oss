@@ -8,6 +8,7 @@ import (
 
 	"github.com/falc0n-researcher/depfuse-oss/internal/gitrepo"
 	"github.com/falc0n-researcher/depfuse-oss/internal/scan"
+	"github.com/falc0n-researcher/depfuse-oss/internal/verdict"
 )
 
 type scanOpts struct {
@@ -17,6 +18,7 @@ type scanOpts struct {
 	Package               string
 	DBPath                string
 	Offline               bool
+	LiveOSV               bool
 	Format                string
 	OutDir                string
 	CI                    bool
@@ -30,20 +32,30 @@ type scanOpts struct {
 	IncludeDev            bool
 	ShowTree              bool // expand full nested shadow dep tree in CLI output
 	FailOnCoverageWarning bool
+	NoReach               bool
+	Inputs                []string
+	Full                  bool
 }
 
 func (o scanOpts) toScanOptions() scan.Options {
 	return scan.Options{
 		Path: o.Path, RepoURL: o.RepoURL, RepoRef: o.RepoRef, Package: o.Package,
-		DBPath: o.DBPath, Offline: o.Offline, Format: o.Format, OutDir: o.OutDir,
+		DBPath: o.DBPath, Offline: o.Offline, LiveOSV: o.LiveOSV, Format: o.Format, OutDir: o.OutDir,
 		CI: o.CI, FailOn: o.FailOn, Quiet: o.Quiet, Verbose: o.Verbose,
 		ShowSuppressed: o.ShowSuppressed, Delta: o.Delta, NoHistory: o.NoHistory,
 		TreeDepth: o.TreeDepth, IncludeDev: o.IncludeDev, ShowTree: o.ShowTree,
 		FailOnCoverageWarning: o.FailOnCoverageWarning,
+		NoReach:               o.NoReach,
+		Inputs:                o.Inputs,
+		Full:                  o.Full,
 	}
 }
 
 func runScan(ctx context.Context, opts scanOpts) error {
+	// Reject a bad --fail-on before spending a scan on it.
+	if _, err := verdict.ParseFailOn(opts.FailOn); err != nil {
+		return err
+	}
 	runner := &scan.Runner{}
 	_, code, err := runner.Run(ctx, opts.toScanOptions())
 	if err != nil {
@@ -61,11 +73,11 @@ func newScanCmd(flags *globalFlags) *cobra.Command {
 	var treeLocal treeCommandFlags
 
 	cmd := &cobra.Command{
-		Use:     "scan [path]",
+		Use:     "scan [path|github-url ...]",
 		GroupID: "core",
 		Short:   "Scan a project for weaponized dependency exposure",
-		Long:    "Resolve npm lockfiles, match OSV advisories, classify exploit evidence, and emit FIX NOW / FIX SOON / OK verdicts with receipts.",
-		Args:    cobra.MaximumNArgs(1),
+		Long:    "Resolve npm lockfiles, match OSV advisories, classify exploit evidence, and trace whether app code reaches the vulnerable functions, and emit FIX NOW (reachable and weaponized) / REVIEW / SUPPRESSED (not reached) verdicts with receipts.\n\nEvery npm project under the path is scanned: the top-level package.json and its workspaces, and each directory below with its own lockfile (node_modules, vendor, testdata and fixtures are skipped). Give several paths or GitHub URLs to scan them into one combined report.",
+		Args:    cobra.ArbitraryArgs,
 		PreRunE: func(cmd *cobra.Command, args []string) error {
 			return validateFormat(flags.format, formatsScan)
 		},
@@ -79,6 +91,7 @@ func newScanCmd(flags *globalFlags) *cobra.Command {
 				} else {
 					opts.Path = args[0]
 				}
+				opts.Inputs = args[1:]
 			}
 			if repoURL != "" {
 				if opts.RepoURL != "" && opts.RepoURL != repoURL {

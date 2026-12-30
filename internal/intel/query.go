@@ -256,7 +256,10 @@ func scanArtifactRowsV2(rows *sql.Rows) ([]models.RawArtifact, error) {
 	return out, rows.Err()
 }
 
-// UpsertAlias links an alias to a canonical vulnerability.
+// UpsertAlias links an alias to a canonical vulnerability. A CVE id that is
+// already another vulnerability's canonical id keeps pointing there: OSV
+// records often list related CVEs as aliases, and moving one would detach
+// its exploit and EPSS signals.
 func (s *Store) UpsertAlias(alias, canonicalID string) error {
 	if alias == "" || canonicalID == "" {
 		return nil
@@ -271,7 +274,9 @@ ON CONFLICT(id) DO NOTHING`, vulnID, canonicalID, now, now)
 	}
 	_, err = s.db.Exec(`
 INSERT INTO vuln_aliases(alias, vulnerability_id, alias_type) VALUES(?,?,?)
-ON CONFLICT(alias) DO UPDATE SET vulnerability_id=excluded.vulnerability_id`,
+ON CONFLICT(alias) DO UPDATE SET vulnerability_id=excluded.vulnerability_id
+WHERE vuln_aliases.alias NOT LIKE 'CVE-%'
+   OR NOT EXISTS (SELECT 1 FROM vulnerabilities v WHERE v.canonical_id = vuln_aliases.alias)`,
 		alias, vulnID, InferAliasType(alias))
 	return err
 }
@@ -357,6 +362,7 @@ func (s *Store) EnsureFeeds() error {
 	feeds := []struct {
 		name, desc, url, trust, policy string
 	}{
+		{"CISA_KEV", "CISA Known Exploited Vulnerabilities catalog", "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json", "authoritative", "daily"},
 		{"KEV", "VulnCheck Known Exploited Vulnerabilities (Community)", "https://api.vulncheck.com/v3/backup/vulncheck-kev", "authoritative", "daily"},
 		{"EPSS", "FIRST EPSS scores", "https://epss.empiricalsecurity.com/epss_scores-current.csv.gz", "medium", "daily"},
 		{"NUCLEI", "ProjectDiscovery Nuclei templates", "https://github.com/projectdiscovery/nuclei-templates", "high", "weekly"},
@@ -390,6 +396,9 @@ func (s *Store) SetCollectedMeta() error {
 		return err
 	}
 	if err := s.metaSet("collected_at", version); err != nil {
+		return err
+	}
+	if err := s.MarkCollected(); err != nil {
 		return err
 	}
 	s.version = version
@@ -443,6 +452,20 @@ ORDER BY v.canonical_id`)
 	return out, rows.Err()
 }
 
+// RepairCVEAliases points every CVE alias that is some vulnerability's own
+// canonical id back at that vulnerability. Before UpsertAlias refused to,
+// syncing a match whose advisory lists two CVEs moved one CVE under the
+// other, detaching its exploit and EPSS signals.
+func (s *Store) RepairCVEAliases() error {
+	_, err := s.db.Exec(`
+UPDATE vuln_aliases SET vulnerability_id = (
+  SELECT v.id FROM vulnerabilities v WHERE v.canonical_id = vuln_aliases.alias LIMIT 1)
+WHERE alias LIKE 'CVE-%' AND EXISTS (
+  SELECT 1 FROM vulnerabilities v
+  WHERE v.canonical_id = vuln_aliases.alias AND v.id <> vuln_aliases.vulnerability_id)`)
+	return err
+}
+
 // EnsurePerformanceIndexes adds indexes safe to apply on existing databases.
 func (s *Store) EnsurePerformanceIndexes() error {
 	_, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_vuln_aliases_alias ON vuln_aliases(alias)`)
@@ -470,3 +493,29 @@ ORDER BY finished_at DESC LIMIT 1`, feedName).Scan(&hash)
 
 // DB exposes the underlying database for tests.
 func (s *Store) DB() *sql.DB { return s.db }
+
+// FeedStamps returns, per feed, the last successful collection time and the
+// content hash of that run, so a scan records exactly which data it used.
+func (s *Store) FeedStamps() ([]models.FeedStamp, error) {
+	rows, err := s.db.Query(`
+SELECT f.name, COALESCE(f.last_success_at, ''),
+       COALESCE((SELECT r.content_sha256 FROM feed_runs r
+                 WHERE r.feed_name = f.name AND r.status = 'success' AND COALESCE(r.content_sha256, '') != ''
+                 ORDER BY r.finished_at DESC LIMIT 1), '')
+FROM feeds f
+WHERE COALESCE(f.last_success_at, '') != ''
+ORDER BY f.name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []models.FeedStamp
+	for rows.Next() {
+		var st models.FeedStamp
+		if err := rows.Scan(&st.Name, &st.LastSuccessAt, &st.ContentSHA256); err != nil {
+			return out, err
+		}
+		out = append(out, st)
+	}
+	return out, rows.Err()
+}

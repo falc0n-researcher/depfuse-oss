@@ -15,6 +15,7 @@ type Feed interface {
 // All returns the default enabled feeds (exploit-risk-first, EPSS last).
 func All(cacheDir string) []Feed {
 	return []Feed{
+		&CISAKEV{},
 		&KEV{},
 		&Metasploit{},
 		&ExploitDB{},

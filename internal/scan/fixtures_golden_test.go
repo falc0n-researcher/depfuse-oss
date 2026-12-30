@@ -54,13 +54,13 @@ func TestGoldenScanExpressApp(t *testing.T) {
 	require.GreaterOrEqual(t, result.Summary.Total, 8)
 	require.Equal(t, 0, result.Summary.FixNow)
 	require.Equal(t, 0, result.Summary.WeaponizedExposure())
-	require.Equal(t, result.Summary.Total, result.Summary.OK)
+	require.Equal(t, result.Summary.Total, result.Summary.Review+result.Summary.Suppressed)
 
 	var qsTransitive *models.Finding
 	for i := range result.Findings {
 		f := &result.Findings[i]
 		require.Equal(t, models.PriorityP4, f.Classification.Priority)
-		require.Equal(t, models.VerdictOK, f.Verdict)
+		require.NotEqual(t, models.VerdictFixNow, f.Verdict)
 		if f.Component.Name == "qs" && len(f.Component.Path) > 0 && f.Component.Path[0] == "express" {
 			qsTransitive = f
 		}
@@ -93,7 +93,7 @@ func TestGoldenScanNoiseApp(t *testing.T) {
 		DBPath:   dbPath,
 		Quiet:    true,
 		CI:       true,
-		FailOn:   "T0,T1",
+		FailOn:   "fix-now",
 		SkipEmit: true,
 	})
 	require.NoError(t, err)

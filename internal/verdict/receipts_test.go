@@ -17,7 +17,7 @@ func TestBuildReceiptsKEVAndExposure(t *testing.T) {
 			{Claim: "Nuclei template exists", Source: models.SourceNuclei, URL: "https://github.com/.../CVE.yaml"},
 		},
 	}
-	recs := BuildReceipts(comp, models.CveMatch{CVEID: "CVE-2025-29927"}, class)
+	recs := BuildReceipts(comp, models.CveMatch{CVEID: "CVE-2025-29927"}, class, nil)
 	if len(recs) < 3 {
 		t.Fatalf("got %d receipts", len(recs))
 	}

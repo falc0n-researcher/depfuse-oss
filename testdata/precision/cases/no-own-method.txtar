@@ -1,0 +1,9 @@
+# App's own object has a method of the same name
+vulnerable: CVE-2021-23337 template
+called: no
+deps: lodash@4.17.20
+-- index.js --
+const _ = require('lodash')
+const view = { template: s => s }
+view.template('hi')
+_.chunk([1], 1)

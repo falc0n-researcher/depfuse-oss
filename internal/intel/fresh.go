@@ -19,6 +19,13 @@ func ResolvedPath() string {
 	return DefaultPath()
 }
 
+// OnlineFromEnv reports whether DEPFUSE_ONLINE=1 asks for live OSV matching
+// and npm registry lookups (the --online flag).
+func OnlineFromEnv() bool {
+	v := strings.TrimSpace(os.Getenv("DEPFUSE_ONLINE"))
+	return v == "1" || strings.EqualFold(v, "true")
+}
+
 // OfflineFromEnv reports whether network calls are disabled (DEPFUSE_OFFLINE=1).
 func OfflineFromEnv() bool {
 	v := strings.TrimSpace(os.Getenv("DEPFUSE_OFFLINE"))

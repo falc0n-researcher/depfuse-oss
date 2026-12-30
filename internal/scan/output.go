@@ -31,11 +31,19 @@ func emitOutput(opts Options, result models.ScanResult) error {
 		if err := report.RenderHTMLWriter(os.Stdout, result); err != nil {
 			return fmt.Errorf("encode html: %w", err)
 		}
+	case "openvex":
+		if err := report.RenderOpenVEX(os.Stdout, result, version.String()); err != nil {
+			return fmt.Errorf("encode openvex: %w", err)
+		}
 	case "sarif":
 		if err := report.RenderSARIF(os.Stdout, result, version.String()); err != nil {
 			return fmt.Errorf("encode sarif: %w", err)
 		}
 	default:
+		if opts.compact() && result.Meta.InputMode != models.InputModeCVE {
+			ui.RenderScanCompact(os.Stdout, result)
+			break
+		}
 		ui.RenderScan(os.Stdout, result)
 		if len(result.Components) > 0 {
 			renderShadowDeps(os.Stdout, opts, result)

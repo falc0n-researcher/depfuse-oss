@@ -24,7 +24,7 @@ func TestToSnapshotRoundTrip(t *testing.T) {
 		Component:      models.Component{Name: "lodash", Version: "4.17.20"},
 		CveMatch:       models.CveMatch{CVEID: "CVE-2020-28500"},
 		Classification: models.Classification{Priority: models.PriorityP4, Signals: models.Signals{EPSS: 0.02}},
-		Verdict:        models.VerdictOK,
+		Verdict:        models.VerdictReview,
 	}
 	snap := ToSnapshot(f)
 	if snap.Key != FindingKey(f.Component, f.CveMatch) {
@@ -45,7 +45,7 @@ func TestSaveAndLoadPrevious(t *testing.T) {
 
 	hs := &Store{Intel: st}
 	snaps := []models.HistorySnapshot{
-		{Key: "a@1.0.0:CVE-1", CVEID: "CVE-1", Package: "a@1.0.0", Level: models.PriorityP4, Verdict: models.VerdictOK},
+		{Key: "a@1.0.0:CVE-1", CVEID: "CVE-1", Package: "a@1.0.0", Level: models.PriorityP4, Verdict: models.VerdictReview},
 	}
 	at := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
 	if err := hs.Save("input-abc", "snap-v1", at, snaps); err != nil {
@@ -66,7 +66,7 @@ func TestSaveAndLoadPrevious(t *testing.T) {
 func TestDeltaLevelUp(t *testing.T) {
 	prev := []models.HistorySnapshot{
 		{Key: "next@15.1.0:CVE-2025-29927", CVEID: "CVE-2025-29927", Package: "next@15.1.0",
-			Level: models.PriorityP4, Verdict: models.VerdictOK, EPSS: 0.02},
+			Level: models.PriorityP4, Verdict: models.VerdictReview, EPSS: 0.02},
 	}
 	curr := []models.Finding{{
 		Component:      models.Component{Name: "next", Version: "15.1.0"},
@@ -83,13 +83,13 @@ func TestDeltaLevelUp(t *testing.T) {
 func TestDeltaEPSSShift(t *testing.T) {
 	prev := []models.HistorySnapshot{
 		{Key: "lodash@4.17.20:CVE-2020-28500", CVEID: "CVE-2020-28500", Package: "lodash@4.17.20",
-			Level: models.PriorityP3, Verdict: models.VerdictOK, EPSS: 0.12},
+			Level: models.PriorityP3, Verdict: models.VerdictReview, EPSS: 0.12},
 	}
 	curr := []models.Finding{{
 		Component:      models.Component{Name: "lodash", Version: "4.17.20"},
 		CveMatch:       models.CveMatch{CVEID: "CVE-2020-28500"},
 		Classification: models.Classification{Priority: models.PriorityP3, Signals: models.Signals{EPSS: 0.89}},
-		Verdict:        models.VerdictOK,
+		Verdict:        models.VerdictReview,
 	}}
 	d := ComputeDelta(prev, curr, time.Now())
 	if len(d.EPSSShifts) != 1 {
@@ -109,7 +109,7 @@ func TestPruneKeepsLatest(t *testing.T) {
 	base := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	for i := 0; i < 12; i++ {
 		snaps := []models.HistorySnapshot{
-			{Key: "a@1.0.0:CVE-1", CVEID: "CVE-1", Package: "a@1.0.0", Level: models.PriorityP4, Verdict: models.VerdictOK},
+			{Key: "a@1.0.0:CVE-1", CVEID: "CVE-1", Package: "a@1.0.0", Level: models.PriorityP4, Verdict: models.VerdictReview},
 		}
 		if err := hs.Save("input-prune", "snap-v1", base.Add(time.Duration(i)*time.Hour), snaps); err != nil {
 			t.Fatal(err)

@@ -1,0 +1,8 @@
+# Response method picked at run time
+vulnerable: CVE-2024-43796 redirect
+called: yes
+deps: express@4.19.2
+-- index.js --
+const app = require('express')()
+const action = ['re', 'direct'].join('')
+app.get('/', (req, res) => res[action]('/next'))

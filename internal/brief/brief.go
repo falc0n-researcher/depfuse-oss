@@ -2,18 +2,24 @@ package brief
 
 import (
 	"fmt"
+	"github.com/falc0n-researcher/depfuse-oss/internal/remediation"
 	"strings"
 
 	"github.com/falc0n-researcher/depfuse-oss/pkg/models"
 )
 
 // Render produces a deterministic, evidence-grounded briefing. Tiers and
-// verdicts are computed in code — briefings never call out to an LLM.
-func Render(comp models.Component, cve models.CveMatch, class models.Classification, v models.Verdict, reason string) string {
+// verdicts are computed in code — briefings never call out to an LLM. rem is
+// the finding's remediation; nil derives one from the advisory alone.
+func Render(comp models.Component, cve models.CveMatch, class models.Classification, v models.Verdict, reason string, rem *models.Remediation) string {
 	if class.Priority > models.PriorityP2 {
 		return fmt.Sprintf("**%s** in `%s@%s` — %s. %s", cve.CVEID, comp.Name, comp.Version, class.Priority, reason)
 	}
 
+	if rem == nil {
+		r := remediation.Assess(comp.Version, cve.FixedVersionsFor(comp.Name))
+		rem = &r
+	}
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf("# %s — %s\n\n", cve.CVEID, class.Priority))
 	if class.Band != "" {
@@ -39,8 +45,16 @@ func Render(comp models.Component, cve models.CveMatch, class models.Classificat
 		b.WriteString("- No exploit artifacts found; abstaining on exploit mechanics.\n")
 	}
 	b.WriteString("\n## Fix\n")
-	if len(cve.FixedVersions) > 0 {
-		b.WriteString(fmt.Sprintf("Upgrade `%s` to %s or later.\n", comp.Name, cve.FixedVersions[0]))
+	if class.Signals.Sabotage {
+		b.WriteString(fmt.Sprintf("Remove `%s@%s`: its maintainer deliberately broke this release. Pin the last good release.\n", comp.Name, comp.Version))
+	} else if class.Signals.Malicious {
+		b.WriteString(fmt.Sprintf("Remove `%s@%s`: it was published with malicious code. Rotate secrets (tokens, keys, CI credentials) on any machine that installed it.\n", comp.Name, comp.Version))
+	} else if rem.FixAvailable {
+		b.WriteString(fmt.Sprintf("Upgrade `%s` to %s or later.", comp.Name, rem.FixVersion))
+		if note := rem.FixNote(); note != "" {
+			b.WriteString(" Note: " + note + ".")
+		}
+		b.WriteString("\n")
 	} else {
 		b.WriteString(fmt.Sprintf("Review advisory and upgrade `%s` when a patched version is available.\n", comp.Name))
 	}
@@ -52,8 +66,12 @@ func attackNarrative(class models.Classification, summary string) string {
 	s := class.Signals
 	var lead string
 	switch {
+	case s.Sabotage:
+		lead = "Sabotaged release: its maintainer deliberately broke this version."
+	case s.Malicious:
+		lead = "Compromised version: a malicious-package advisory covers this release, so its code runs on install or import."
 	case s.KEV:
-		lead = "Listed in VulnCheck KEV (known exploited in the wild, with cited exploitation evidence)."
+		lead = "Listed in a Known Exploited Vulnerabilities catalog (CISA or VulnCheck): exploited in the wild."
 	case s.Nuclei:
 		lead = "A Nuclei template exists, indicating repeatable detection/exploitation tooling."
 	case s.Metasploit:

@@ -20,7 +20,7 @@ func TestRenderScanCVELookupSingleTable(t *testing.T) {
 			InputMode:      models.InputModeCVE,
 			InputPath:      "CVE-2026-50137",
 		},
-		Summary: models.ScanSummary{Total: 1, P3: 1, OK: 1},
+		Summary: models.ScanSummary{Total: 1, P3: 1, Review: 1},
 		Findings: []models.Finding{{
 			Component: models.Component{Name: "@budibase/server", Version: "< 3.39.0", Scope: models.ScopeDev, Direct: true},
 			CveMatch: models.CveMatch{
@@ -34,7 +34,7 @@ func TestRenderScanCVELookupSingleTable(t *testing.T) {
 				},
 			},
 			Classification: models.Classification{Priority: models.PriorityP3},
-			Verdict:        models.VerdictOK,
+			Verdict:        models.VerdictReview,
 			ExposureNote:   "Advisory-only lookup (not tied to an installed dependency version)",
 		}},
 	})
@@ -56,7 +56,7 @@ func TestRenderScanAdvisoryIndexCompact(t *testing.T) {
 	ui.RenderScan(&buf, models.ScanResult{
 		Meta: models.ScanMeta{ComponentCount: 1, FindingCount: 1},
 		Summary: models.ScanSummary{
-			Total: 1, P4: 1, OK: 1,
+			Total: 1, P4: 1, Review: 1,
 		},
 		Findings: []models.Finding{{
 			Component: models.Component{Name: "@budibase/server", Version: "3.38.0", Scope: models.ScopeProd, Direct: true},
@@ -71,7 +71,7 @@ func TestRenderScanAdvisoryIndexCompact(t *testing.T) {
 				},
 			},
 			Classification: models.Classification{Priority: models.PriorityP4},
-			Verdict:        models.VerdictOK,
+			Verdict:        models.VerdictReview,
 		}},
 	})
 
@@ -85,7 +85,7 @@ func TestRenderScanFindingsTableAdvisoryLink(t *testing.T) {
 	var buf bytes.Buffer
 	ui.RenderScan(&buf, models.ScanResult{
 		Meta:    models.ScanMeta{ComponentCount: 1, FindingCount: 1},
-		Summary: models.ScanSummary{Total: 1, P4: 1, OK: 1},
+		Summary: models.ScanSummary{Total: 1, P4: 1, Review: 1},
 		Findings: []models.Finding{{
 			Component: models.Component{Name: "@budibase/server", Version: "3.38.0", Scope: models.ScopeProd, Direct: true},
 			CveMatch: models.CveMatch{
@@ -97,7 +97,7 @@ func TestRenderScanFindingsTableAdvisoryLink(t *testing.T) {
 				},
 			},
 			Classification: models.Classification{Priority: models.PriorityP4},
-			Verdict:        models.VerdictOK,
+			Verdict:        models.VerdictReview,
 		}},
 	})
 
@@ -120,21 +120,21 @@ func TestRenderScanHidesRedundantAdvisoriesForManyFindings(t *testing.T) {
 				Details: "long details that should not appear by default",
 			},
 			Classification: models.Classification{Priority: models.PriorityP4},
-			Verdict:        models.VerdictOK,
+			Verdict:        models.VerdictReview,
 		}
 	}
 
 	var buf bytes.Buffer
 	ui.RenderScan(&buf, models.ScanResult{
 		Meta:     models.ScanMeta{ComponentCount: 1, FindingCount: 13},
-		Summary:  models.ScanSummary{Total: 13, P4: 13, OK: 13},
+		Summary:  models.ScanSummary{Total: 13, P4: 13, Review: 13},
 		Findings: findings,
 	})
 
 	out := buf.String()
 	require.NotContains(t, out, "Advisories")
 	require.NotContains(t, out, "long details that should not appear")
-	require.Contains(t, out, "Production · direct")
+	require.Contains(t, out, "REVIEW · production direct")
 }
 
 func TestRenderScanAdvisoryVerboseDetails(t *testing.T) {
@@ -146,7 +146,7 @@ func TestRenderScanAdvisoryVerboseDetails(t *testing.T) {
 			FindingCount:   1,
 			InputMode:      models.InputModeCVE,
 		},
-		Summary: models.ScanSummary{Total: 1, P4: 1, OK: 1},
+		Summary: models.ScanSummary{Total: 1, P4: 1, Review: 1},
 		Findings: []models.Finding{{
 			Component: models.Component{Name: "@theia/debug", Version: "< 1.69.0", Scope: models.ScopeDev},
 			CveMatch: models.CveMatch{
@@ -163,7 +163,7 @@ func TestRenderScanAdvisoryVerboseDetails(t *testing.T) {
 				},
 			},
 			Classification: models.Classification{Priority: models.PriorityP4},
-			Verdict:        models.VerdictOK,
+			Verdict:        models.VerdictReview,
 		}},
 	})
 

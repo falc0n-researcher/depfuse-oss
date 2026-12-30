@@ -9,6 +9,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/falc0n-researcher/depfuse-oss/internal/safefile"
 	"github.com/falc0n-researcher/depfuse-oss/pkg/models"
 )
 
@@ -39,7 +40,7 @@ func Load(root string) (File, error) {
 	if err != nil {
 		return File{}, err
 	}
-	data, err := os.ReadFile(path)
+	data, err := safefile.Read(path, safefile.MaxConfig)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return File{Path: path}, nil
@@ -57,6 +58,13 @@ func Load(root string) (File, error) {
 func Save(f File) error {
 	if f.Path == "" {
 		return fmt.Errorf("decisions: path required")
+	}
+	// A project can ship .depfuse or decisions.yaml as a link, which would
+	// make this write land on another of the user's files.
+	for _, p := range []string{filepath.Dir(f.Path), f.Path} {
+		if info, err := os.Lstat(p); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("decisions: %s is a symbolic link; not writing through it", p)
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(f.Path), 0o755); err != nil {
 		return err

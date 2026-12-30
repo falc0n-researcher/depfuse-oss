@@ -1,0 +1,7 @@
+# Package name assembled at run time
+vulnerable: CVE-2021-23337 template
+called: yes
+deps: lodash@4.17.20
+-- index.js --
+const name = 'lod' + 'ash'
+require(name).template('hi')

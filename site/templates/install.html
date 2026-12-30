@@ -1,0 +1,51 @@
+{{define "main"}}
+<div class="wrap doc">
+{{template "docnav" .}}
+<article class="prose">
+<h1>Install Depfuse</h1>
+<p class="lead">One Go binary. The first scan fetches a small daily intel bundle and matches locally.</p>
+
+<h2 id="binary">Install the binary<a class="anchor" href="#binary" aria-label="Link to this section">#</a></h2>
+<p>On macOS or Linux, the installer checks the archive against the release's <code>checksums.txt</code>, and its Sigstore signature when <code>cosign</code> is installed. Set <code>DEPFUSE_VERSION</code> to pin a release:</p>
+<pre><code>curl -sSfL https://raw.githubusercontent.com/falc0n-researcher/depfuse-oss/main/scripts/install.sh | sh</code></pre>
+<p>With Go 1.25 or later:</p>
+<pre><code>go install github.com/falc0n-researcher/depfuse-oss/cmd/depfuse@latest</code></pre>
+<p>From source:</p>
+<pre><code>git clone https://github.com/falc0n-researcher/depfuse-oss.git
+cd depfuse-oss && make build    # writes bin/depfuse</code></pre>
+<p>With Docker:</p>
+<pre><code>docker run --rm -v "$PWD":/project -v depfuse-cache:/home/nonroot/.depfuse \
+  ghcr.io/falc0n-researcher/depfuse:latest scan /project</code></pre>
+<p>The image runs as a non-root user. The <code>depfuse-cache</code> volume keeps the intel bundle and the HTML report between runs; without it, every run downloads the bundle again.</p>
+
+<h2 id="collect">Intelligence data<a class="anchor" href="#collect" aria-label="Link to this section">#</a></h2>
+<p>The first scan downloads the daily intel bundle (about 8&nbsp;MB): every npm advisory in OSV, including malware records, plus CISA KEV, EPSS, and the CVEs with a public Nuclei template or Metasploit module. Its SHA-256 is checked before it is used, and it is refreshed when older than a day. Scans match against it locally, so nothing about your project leaves the machine. No token is needed.</p>
+<p>For Metasploit, Nuclei, Exploit-DB and VulnCheck evidence, build your own database instead. It needs a free <a href="https://vulncheck.com/kev" rel="noopener">VulnCheck Community</a> token, and it is never replaced by the bundle:</p>
+<pre><code>export DEPFUSE_VULNCHECK_TOKEN=your_token
+depfuse collect     # builds ~/.depfuse/intel.db
+depfuse doctor      # checks the database and its age</code></pre>
+<div class="callout"><p>Without network access the first scan falls back to a small embedded snapshot of weaponized advisories. A clean scan then means no <em>weaponized</em> CVEs, not no CVEs. Every scan says which index it used.</p></div>
+
+<h2 id="env">Environment variables<a class="anchor" href="#env" aria-label="Link to this section">#</a></h2>
+<div class="table-wrap"><table>
+  <thead><tr><th>Variable</th><th>Effect</th></tr></thead>
+  <tbody>
+    <tr><td><code>DEPFUSE_VULNCHECK_TOKEN</code></td><td>Token for <code>collect</code> (optional)</td></tr>
+    <tr><td><code>DEPFUSE_ONLINE=1</code> / <code>--online</code></td><td>Match against the live OSV API and resolve on the npm registry (sends package names and versions)</td></tr>
+    <tr><td><code>DEPFUSE_INTEL_DB</code></td><td>Use this database instead of <code>~/.depfuse/intel.db</code></td></tr>
+    <tr><td><code>DEPFUSE_SKIP_AUTO_COLLECT=1</code></td><td>Never fetch or refresh the daily bundle</td></tr>
+    <tr><td><code>DEPFUSE_BUNDLE_URL</code></td><td>Fetch the bundle from a mirror, a local path or <code>file://</code></td></tr>
+    <tr><td><code>DEPFUSE_OFFLINE=1</code></td><td>No network access at all</td></tr>
+    <tr><td><code>DEPFUSE_NO_COLOR</code></td><td>Plain terminal output</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="pinned">Pin a snapshot<a class="anchor" href="#pinned" aria-label="Link to this section">#</a></h2>
+<p>For CI caches, air-gapped machines or reproducible results, copy the database and point Depfuse at it:</p>
+<pre><code>cp ~/.depfuse/intel.db ./intel.db
+export DEPFUSE_INTEL_DB=./intel.db DEPFUSE_SKIP_AUTO_COLLECT=1
+depfuse scan .</code></pre>
+{{template "pager" .}}
+</article>
+</div>
+{{end}}

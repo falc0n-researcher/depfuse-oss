@@ -9,16 +9,23 @@ import (
 
 	"github.com/falc0n-researcher/depfuse-oss/internal/resolve"
 	"github.com/falc0n-researcher/depfuse-oss/internal/rollup"
+	"github.com/falc0n-researcher/depfuse-oss/internal/verdict"
 	"github.com/falc0n-researcher/depfuse-oss/pkg/models"
 	"github.com/mattn/go-runewidth"
 )
 
 // FormatSignals returns compact, styled signal badges.
 func FormatSignals(w io.Writer, s models.Signals) string {
-	if !s.KEV && !s.Nuclei && !s.Metasploit && !s.ExploitDB && !s.PoCPresent && s.EPSS <= 0 {
+	if !s.Malicious && !s.KEV && !s.Nuclei && !s.Metasploit && !s.ExploitDB && !s.PoCPresent && s.EPSS <= 0 {
 		return Dim(w, "—")
 	}
 	var parts []string
+	switch {
+	case s.Sabotage:
+		parts = append(parts, badge(w, "SAB", red))
+	case s.Malicious:
+		parts = append(parts, badge(w, "MAL", red))
+	}
 	if s.KEV {
 		parts = append(parts, badge(w, "KEV", red))
 	}
@@ -135,8 +142,13 @@ func npmAdvisoryID(c models.CveMatch) string {
 func RenderScan(w io.Writer, result models.ScanResult) {
 
 	MetaLine(w, "Snapshot", fmt.Sprintf("%s  %s", result.Meta.SnapshotVersion, Dim(w, "("+result.Meta.SnapshotHash+")")))
-	if result.Meta.InputPath != "" {
+	if n := len(result.Meta.Projects); n > 0 {
+		MetaLine(w, "Input", inputsLine(w, result.Meta.InputPath, n))
+	} else if result.Meta.InputPath != "" {
 		MetaLine(w, "Input", result.Meta.InputPath)
+	}
+	if r := result.Meta.Role; r != nil {
+		MetaLine(w, "Role", roleLabel(r.Kind)+"  "+Dim(w, "("+r.Reason+")"))
 	}
 	if result.Meta.ResolvedPackage != "" {
 		MetaLine(w, "Resolved", result.Meta.ResolvedPackage)
@@ -169,6 +181,8 @@ func RenderScan(w io.Writer, result models.ScanResult) {
 	renderUnresolvedSection(w, result.Unresolved)
 
 	renderSummary(w, result.Summary)
+	renderProjects(w, result)
+	renderSharedAdvisories(w, result.Findings)
 
 	if result.Delta != nil && result.Delta.HasChanges() {
 		renderDelta(w, result.Delta)
@@ -187,22 +201,31 @@ func RenderScan(w io.Writer, result models.ScanResult) {
 	}
 
 	actionItems := filterFindings(result.Findings, func(f models.Finding) bool {
-		if f.Reopened {
-			return true
-		}
-		return f.Verdict == models.VerdictFixNow || f.Verdict == models.VerdictFixSoon
+		return f.Verdict == models.VerdictFixNow || (f.Reopened && f.Verdict != models.VerdictSuppressed)
 	})
 	if len(actionItems) > 0 {
-		Section(w, "Action required", len(actionItems))
+		compromised, devOnly := false, false
+		for _, f := range actionItems {
+			if f.Classification.Signals.Malicious {
+				compromised = true
+			} else if f.Reachability != nil && f.Reachability.Status == models.ReachNotInProduction {
+				devOnly = true
+			}
+		}
+		title := "FIX NOW · reachable and weaponized"
+		switch {
+		case compromised && devOnly:
+			title = "FIX NOW · compromised, or reachable or dev-only and weaponized"
+		case compromised:
+			title = "FIX NOW · compromised, or reachable and weaponized"
+		case devOnly:
+			title = "FIX NOW · reachable or dev-only, and weaponized"
+		}
+		Section(w, title, len(actionItems))
 		renderFindingsTable(w, actionItems, result.Verbose)
 		renderVerdictReceipts(w, actionItems)
 		if result.Verbose {
 			renderActionEvidenceTable(w, actionItems)
-		}
-		if hasWeaponized(actionItems) {
-			fmt.Fprintf(w, "  %s\n", Dim(w, "Exploit signals describe the CVE, not proof it is reachable in your app."))
-		}
-		if result.Verbose {
 			renderVerboseBriefings(w, actionItems)
 		}
 	}
@@ -211,25 +234,25 @@ func RenderScan(w io.Writer, result models.ScanResult) {
 		title  string
 		filter func(models.Finding) bool
 	}{
-		{"Production · direct", func(f models.Finding) bool {
-			return f.Component.Scope == models.ScopeProd && f.Component.Direct &&
-				f.Verdict != models.VerdictFixNow && f.Verdict != models.VerdictFixSoon
+		{"REVIEW · production direct", func(f models.Finding) bool {
+			return f.Component.Scope == models.ScopeProd && f.Component.Direct
 		}},
-		{"Production · transitive", func(f models.Finding) bool {
-			return f.Component.Scope == models.ScopeProd && !f.Component.Direct &&
-				f.Verdict != models.VerdictFixNow && f.Verdict != models.VerdictFixSoon
+		{"REVIEW · production transitive", func(f models.Finding) bool {
+			return f.Component.Scope == models.ScopeProd && !f.Component.Direct
 		}},
-		{"Development", func(f models.Finding) bool {
-			return f.Component.Scope == models.ScopeDev &&
-				f.Verdict != models.VerdictFixNow && f.Verdict != models.VerdictFixSoon
+		{"REVIEW · development", func(f models.Finding) bool {
+			return f.Component.Scope == models.ScopeDev
 		}},
 	}
+	review := filterFindings(result.Findings, func(f models.Finding) bool {
+		return f.Verdict == models.VerdictReview && !f.Reopened
+	})
 	for _, g := range groups {
-		items := filterFindings(result.Findings, g.filter)
+		items := filterFindings(review, g.filter)
 		if len(items) == 0 {
 			continue
 		}
-		if len(items) > 8 {
+		if len(items) > 8 && !result.Verbose {
 			renderShipCollapsed(w, g.title, items)
 			continue
 		}
@@ -238,6 +261,28 @@ func RenderScan(w io.Writer, result models.ScanResult) {
 		if result.Verbose {
 			renderFindingPackageContext(w, items)
 		}
+	}
+
+	if held := filterFindings(review, conditionHeld); len(held) > 0 {
+		Section(w, "REVIEW · weaponized, but the project does not meet the advisory's condition", len(held))
+		renderVerdictReceipts(w, held)
+	}
+
+	devOnly := filterFindings(result.Findings, func(f models.Finding) bool {
+		return f.Verdict == models.VerdictSuppressed && f.Reachability != nil && f.Reachability.Status == models.ReachNotInProduction
+	})
+	notReached := filterFindings(result.Findings, func(f models.Finding) bool {
+		return f.Verdict == models.VerdictSuppressed && (f.Reachability == nil || f.Reachability.Status != models.ReachNotInProduction)
+	})
+	if len(notReached) > 0 {
+		Section(w, "SUPPRESSED · not reached", len(notReached))
+		renderNotReachedTable(w, notReached)
+		fmt.Fprintf(w, "  %s\n", Dim(w, "Exported to OpenVEX as not_affected (vulnerable_code_not_in_execute_path) — --format openvex"))
+	}
+	if len(devOnly) > 0 {
+		Section(w, "SUPPRESSED · development dependencies only", len(devOnly))
+		renderDevOnlyList(w, devOnly)
+		fmt.Fprintf(w, "  %s\n", Dim(w, "npm leaves these out of a production install. Exported to OpenVEX as not_affected (component_not_present)."))
 	}
 
 	if result.ShowIgnored && len(result.Suppressed) > 0 {
@@ -251,6 +296,13 @@ func RenderScan(w io.Writer, result models.ScanResult) {
 	}
 
 	fmt.Fprintln(w)
+}
+
+// conditionHeld reports a weaponized finding that is REVIEW, not FIX NOW,
+// because the project does not meet the condition its advisory states.
+func conditionHeld(f models.Finding) bool {
+	weaponized, _ := verdict.Weaponized(f.Classification.Signals)
+	return f.Verdict == models.VerdictReview && weaponized && f.Reachability.ConditionNotMet()
 }
 
 func renderCVEScan(w io.Writer, result models.ScanResult) {
@@ -495,25 +547,24 @@ func renderSuppressedTable(w io.Writer, items []models.Finding) {
 }
 
 func renderSummary(w io.Writer, s models.ScanSummary) {
-	Section(w, "Summary", 0)
+	Section(w, "Summary", -1)
+
+	if fn := s.Funnel; fn != nil {
+		renderFunnel(w, fn)
+	}
 
 	total := s.Total
 	if total == 0 {
 		total = 1
 	}
-	weaponizedPct := float64(s.WeaponizedExposure()) / float64(total)
-	fixNowPct := float64(s.FixNow) / float64(total)
-	okPct := float64(s.OK) / float64(total)
-
 	Table{
-		Headers: []string{"Weaponized Exposure", "Fix Now", "Fix Soon", "OK", "Backlog"},
-		Align:   []Align{AlignRight, AlignRight, AlignRight, AlignRight, AlignRight},
+		Headers: []string{"Fix Now", "Review", "Suppressed", "Total"},
+		Align:   []Align{AlignRight, AlignRight, AlignRight, AlignRight},
 		Rows: [][]string{{
-			Bold(w, fmt.Sprintf("%d", s.WeaponizedExposure())),
 			Bold(w, fmt.Sprintf("%d", s.FixNow)),
-			fmt.Sprintf("%d", s.FixSoon),
-			fmt.Sprintf("%d", s.OK),
-			fmt.Sprintf("%d", s.Backlog()),
+			fmt.Sprintf("%d", s.Review),
+			fmt.Sprintf("%d", s.Suppressed),
+			fmt.Sprintf("%d", s.Total),
 		}},
 	}.Print(w)
 
@@ -522,13 +573,106 @@ func renderSummary(w io.Writer, s models.ScanSummary) {
 			s.P0, s.P1, s.P2, s.P3, s.P4))
 	}
 
-	renderRatioBar(w, "Weaponized Exposure", weaponizedPct, s.WeaponizedExposure(), total, orange)
-	renderRatioBar(w, "Fix Now", fixNowPct, s.FixNow, total, red)
-	renderRatioBar(w, "OK", okPct, s.OK, total, green)
+	renderRatioBar(w, "Fix Now", float64(s.FixNow)/float64(total), s.FixNow, total, red)
+	renderRatioBar(w, "Review", float64(s.Review)/float64(total), s.Review, total, orange)
+	renderRatioBar(w, "Suppressed", float64(s.Suppressed)/float64(total), s.Suppressed, total, green)
 
-	if s.Total > 0 && s.WeaponizedExposure() == 0 && s.FixSoon == 0 && s.FixNow == 0 {
-		fmt.Fprintf(w, "  %s\n", Dim(w, "No known exploit (P0/P1/P2) — release may proceed; review remaining advisories."))
+	if s.Total > 0 && s.FixNow == 0 {
+		fmt.Fprintf(w, "  %s\n", Dim(w, "Nothing is both reachable and weaponized — review the remaining advisories on your own schedule."))
 	}
+}
+
+// renderFunnel prints the flagged → reachable → weaponized triage funnel.
+func renderFunnel(w io.Writer, fn *models.Funnel) {
+	reach := fn.Reachable + fn.PotentiallyReachable
+	fmt.Fprintf(w, "  %s  dependency CVEs flagged\n", Bold(w, fmt.Sprintf("%5d", fn.Flagged)))
+	fmt.Fprintf(w, "     │\n")
+	if fn.DevOnly > 0 {
+		note := "(npm leaves them out of a production install)"
+		if fn.DevOnlyFixNow > 0 {
+			note = fmt.Sprintf("(not in production; %d weaponized stay FIX NOW: they run on developer and CI machines)", fn.DevOnlyFixNow)
+		}
+		fmt.Fprintf(w, "     ├─ %s  development dependencies only  %s\n", Bold(w, fmt.Sprintf("%4d", fn.DevOnly)), Dim(w, note))
+		fmt.Fprintf(w, "     │\n")
+	}
+	fmt.Fprintf(w, "     ├─ %s  reachable in your code  %s\n", Bold(w, fmt.Sprintf("%4d", reach)),
+		Dim(w, fmt.Sprintf("(%d with a call path · %d unresolved · %d suppressed, not reached)",
+			fn.Reachable, fn.PotentiallyReachable, fn.NotReached)))
+	fmt.Fprintf(w, "     │\n")
+	label := "reachable AND weaponized"
+	if fn.DevOnlyFixNow > 0 {
+		label = "reachable or dev-only, AND weaponized"
+	}
+	fmt.Fprintf(w, "     └─ %s  %s  %s\n", Bold(w, fmt.Sprintf("%4d", fn.FixNow)), label, Dim(w, "<-- fix these"))
+	if fn.Compromised > 0 {
+		fmt.Fprintf(w, "        %s  %s\n", Bold(w, fmt.Sprintf("%4d", fn.Compromised)),
+			Danger(w, "of them on compromised versions (malicious or sabotaged releases) — remove first"))
+	}
+	if fn.Flagged > 0 {
+		skip := fn.Flagged - fn.FixNow
+		fmt.Fprintf(w, "\n  You can deprioritize %d of %d alerts (%d%%).\n\n",
+			skip, fn.Flagged, skip*100/fn.Flagged)
+	}
+}
+
+// renderDevOnlyList prints one line per development-only package: these are
+// noise for production, so they get a line each, not a table row per advisory.
+func renderDevOnlyList(w io.Writer, items []models.Finding) {
+	type pkg struct {
+		name, via string
+		n         int
+	}
+	var order []string
+	byPkg := map[string]*pkg{}
+	for _, f := range items {
+		key := f.Component.Name + "@" + f.Component.Version
+		p := byPkg[key]
+		if p == nil {
+			p = &pkg{name: key}
+			if !f.Component.Direct && len(f.Component.Path) > 1 {
+				p.via = "via " + f.Component.Path[0]
+			}
+			byPkg[key] = p
+			order = append(order, key)
+		}
+		p.n++
+	}
+	for _, k := range order {
+		p := byPkg[k]
+		fmt.Fprintf(w, "    %s  %s  %s\n", p.name, Dim(w, fmt.Sprintf("%d advisor%s", p.n, map[bool]string{true: "y", false: "ies"}[p.n == 1])), Dim(w, p.via))
+	}
+}
+
+func roleLabel(kind string) string {
+	switch kind {
+	case models.RoleDocsSite:
+		return "docs site"
+	case models.RoleReleaseTooling:
+		return "release tooling"
+	}
+	return kind
+}
+
+func renderNotReachedTable(w io.Writer, items []models.Finding) {
+	var rows [][]string
+	for _, f := range items {
+		advisory, _ := VulnColumns(w, f.CveMatch)
+		why := ""
+		if f.Reachability != nil {
+			why = f.Reachability.Reason
+		}
+		rows = append(rows, []string{
+			advisory,
+			fmt.Sprintf("%s@%s", f.Component.Name, f.Component.Version),
+			Dim(w, why),
+		})
+	}
+	Table{
+		Headers: []string{"Advisory", "Package", "Why not reached"},
+		Align:   []Align{AlignLeft, AlignLeft, AlignLeft},
+		MaxCol:  []int{28, 24, 60},
+		Rows:    rows,
+	}.Print(w)
 }
 
 func renderRatioBar(w io.Writer, label string, ratio float64, count, total int, color string) {
@@ -567,10 +711,18 @@ func renderFindingsTable(w io.Writer, items []models.Finding, verbose bool) {
 		rows = append(rows, row)
 	}
 	headers := []string{"Level", "Advisory", "CVE", "Package", "Path", "Signals", "Fix", "Action"}
+	maxCol := findingsMaxCol(true)
+	if len(items) > 0 && items[0].Project != "" {
+		headers = append([]string{"Project"}, headers...)
+		maxCol = append([]int{32}, maxCol...)
+		for i, f := range items {
+			rows[i] = append([]string{f.Project}, rows[i]...)
+		}
+	}
 	Table{
 		Headers: headers,
 		Align:   repeatAlign(len(headers), AlignLeft),
-		MaxCol:  findingsMaxCol(true),
+		MaxCol:  maxCol,
 		Rows:    rows,
 	}.Print(w)
 }
@@ -673,7 +825,7 @@ func renderActionEvidenceTable(w io.Writer, items []models.Finding) {
 
 func renderVerdictReceipts(w io.Writer, items []models.Finding) {
 	for _, f := range items {
-		if !f.Verdict.IsAction() || len(f.Receipts) == 0 {
+		if !f.Verdict.IsAction() && !conditionHeld(f) || len(f.Receipts) == 0 {
 			continue
 		}
 		cve := canonicalCVE(f.CveMatch)
@@ -683,6 +835,9 @@ func renderVerdictReceipts(w io.Writer, items []models.Finding) {
 		header := fmt.Sprintf("%s because:", f.Verdict)
 		if cve != "" {
 			header = fmt.Sprintf("%s (%s) because:", f.Verdict, cve)
+		}
+		if f.Project != "" {
+			header = strings.TrimSuffix(header, " because:") + " in " + f.Project + " because:"
 		}
 		fmt.Fprintf(w, "  %s\n", Bold(w, header))
 		for _, r := range f.Receipts {
@@ -699,6 +854,12 @@ func renderVerdictReceipts(w io.Writer, items []models.Finding) {
 
 func receiptTag(w io.Writer, kind models.ReceiptKind) string {
 	switch kind {
+	case models.ReceiptCompromised:
+		return badge(w, "MAL", red)
+	case models.ReceiptReachability:
+		return badge(w, "Reach", red)
+	case models.ReceiptCondition:
+		return badge(w, "Cond", orange)
 	case models.ReceiptKEV:
 		return badge(w, "KEV", red)
 	case models.ReceiptNuclei:
@@ -749,27 +910,99 @@ func renderDeltaBucket(w io.Writer, title string, items []models.FindingDelta) {
 }
 
 func renderUpgradeRollup(w io.Writer, result models.ScanResult) {
-	all := append(append([]models.Finding{}, result.Findings...), result.Accepted...)
+	// Suppressed findings (not reached, or development-only without exploit
+	// evidence) are not upgrade priorities.
+	open := filterFindings(result.Findings, func(f models.Finding) bool { return f.Verdict != models.VerdictSuppressed })
+	all := append(open, result.Accepted...)
 	rollups := rollup.BuildUpgradeRollup(result.Components, all)
 	if len(rollups) == 0 {
 		return
 	}
+	more := 0
+	if multi := len(result.Meta.Projects) > 0; multi && len(rollups) > maxMultiRollups && !result.Verbose {
+		more = len(rollups) - maxMultiRollups
+		rollups = rollups[:maxMultiRollups]
+	}
+	defer func() {
+		if more > 0 {
+			fmt.Fprintf(w, "  %s\n\n", Dim(w, fmt.Sprintf("+%d more upgrades: --verbose, or the HTML report", more)))
+		}
+	}()
 	fmt.Fprintln(w)
 	fmt.Fprintf(w, "  %s\n", Bold(w, "Priority upgrades"))
-	fmt.Fprintf(w, "  %s\n", Dim(w, "Upgrade declared deps to clear the most CVE matches"))
+	fmt.Fprintf(w, "  %s\n", Dim(w, "Grouped by declared dependency; each fix is a version of the package named"))
 	for _, r := range rollups {
 		root := r.RootName
 		if r.RootVersion != "" {
 			root += "@" + r.RootVersion
 		}
-		fix := "see advisory"
-		if r.FixVersion != "" {
-			fix = "≥ " + r.FixVersion
+		if r.Project != "" {
+			root += "  " + Dim(w, "in "+r.Project)
 		}
 		fmt.Fprintf(w, "    %s  %s  %d CVE · %d pkg  →  %s\n",
-			formatLevel(w, r.Worst), root, r.FindingCount, r.PackageCount, fix)
+			formatLevel(w, r.Worst), root, r.FindingCount, r.PackageCount, rollupFixText(r))
+		if len(r.Transitive) > 0 {
+			fmt.Fprintf(w, "        %s\n", Dim(w, rollupTransitiveText(r)))
+		}
 	}
 	fmt.Fprintln(w)
+}
+
+// rollupFixText names the root's own fix. Transitive fixes are versions of
+// other packages, so they are listed apart and never shown as the root's.
+func rollupFixText(r rollup.UpgradeRollup) string {
+	ownFindings := len(r.Transitive) < r.PackageCount
+	switch {
+	case ownFindings && r.Compromised && r.FixVersion != "":
+		return "remove this version, then pin " + r.RootName + " ≥ " + r.FixVersion
+	case ownFindings && r.Compromised:
+		return "remove this version and pin the last good release"
+	case ownFindings && r.FixVersion != "":
+		return r.RootName + " ≥ " + r.FixVersion + fixNote(r.Breaking, r.FixAdvisories)
+	case ownFindings:
+		return r.RootName + ": no fixed version yet, see advisory"
+	default:
+		return "fixes are in transitive packages"
+	}
+}
+
+// fixNote marks a recommended version that is a major upgrade, or that known
+// advisories still affect.
+func fixNote(breaking bool, advisories *int) string {
+	var notes []string
+	if breaking {
+		notes = append(notes, "major")
+	}
+	if advisories != nil && *advisories > 0 {
+		notes = append(notes, fmt.Sprintf("still has %d advisor%s", *advisories, map[bool]string{true: "y", false: "ies"}[*advisories == 1]))
+	}
+	if len(notes) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(notes, ", ") + ")"
+}
+
+// rollupTransitiveText lists up to three transitive packages with their own
+// fixes, e.g. "via: qs ≥ 6.14.1, send ≥ 0.19.0 +5 more — needs a newer express
+// that pulls them, or an override".
+func rollupTransitiveText(r rollup.UpgradeRollup) string {
+	const show = 3
+	parts := make([]string, 0, show)
+	for i, p := range r.Transitive {
+		if i == show {
+			break
+		}
+		if p.FixVersion != "" {
+			parts = append(parts, p.Name+" ≥ "+p.FixVersion+fixNote(p.Breaking, p.FixAdvisories))
+		} else {
+			parts = append(parts, p.Name+" (no fix yet)")
+		}
+	}
+	s := "via: " + strings.Join(parts, ", ")
+	if n := len(r.Transitive) - show; n > 0 {
+		s += fmt.Sprintf(" +%d more", n)
+	}
+	return s + " — needs a newer " + r.RootName + " that pulls them, or an override"
 }
 
 func renderCoverageBanner(w io.Writer, cov *models.ScanCoverageMeta) {
@@ -1017,13 +1250,16 @@ func formatFix(w io.Writer, c models.CveMatch) string {
 	return fix
 }
 
-// formatFixFinding renders the minimal safe upgrade with its blast radius: the
-// smallest published version that clears the vuln, tagged patch/minor/major so a
+// formatFixFinding renders the recommended upgrade with its blast radius: the
+// smallest clean version when one is known, tagged patch/minor/major so a
 // breaking bump is visible at a glance and "no fix yet" surfaces stuck findings.
 func formatFixFinding(w io.Writer, f models.Finding) string {
 	r := f.Remediation
 	if r == nil {
 		return formatFix(w, f.CveMatch)
+	}
+	if r.Compromised {
+		return Danger(w, r.Label())
 	}
 	if !r.FixAvailable {
 		return Dim(w, r.Label())
@@ -1087,4 +1323,138 @@ func RenderCollectDone(w io.Writer, path, version string, total int, feeds []Fee
 		Rows:    rows,
 	}.Print(w)
 	fmt.Fprintln(w)
+}
+
+// maxMultiRollups caps the upgrade list of a multi-project scan.
+const maxMultiRollups = 12
+
+func inputsLine(w io.Writer, inputs string, projects int) string {
+	parts := strings.Split(inputs, ", ")
+	names := parts
+	if len(parts) > 3 {
+		names = append(append([]string(nil), parts[:3]...), fmt.Sprintf("+%d more", len(parts)-3))
+	}
+	return fmt.Sprintf("%d input%s · %d projects  %s", len(parts), plural(len(parts)), projects, Dim(w, strings.Join(names, ", ")))
+}
+
+// renderProjects lists the projects of a multi-project scan that have
+// findings or failed, worst first.
+func renderProjects(w io.Writer, result models.ScanResult) {
+	ps := append([]models.ProjectSummary(nil), result.Meta.Projects...)
+	if len(ps) == 0 {
+		return
+	}
+	sort.SliceStable(ps, func(i, j int) bool {
+		a, b := ps[i].Summary, ps[j].Summary
+		if a.FixNow != b.FixNow {
+			return a.FixNow > b.FixNow
+		}
+		if a.Review != b.Review {
+			return a.Review > b.Review
+		}
+		return a.Total > b.Total
+	})
+	var rows [][]string
+	clean := 0
+	for _, p := range ps {
+		if p.Error == "" && p.Summary.Total == 0 {
+			clean++
+			continue
+		}
+		role := ""
+		if p.Role != nil {
+			role = roleLabel(p.Role.Kind)
+		}
+		if p.Error != "" {
+			rows = append(rows, []string{p.Label, Danger(w, "not scanned"), "", "", "", "", ""})
+			continue
+		}
+		fix := fmt.Sprintf("%d", p.Summary.FixNow)
+		if p.Summary.FixNow > 0 {
+			fix = Danger(w, fix)
+		}
+		rows = append(rows, []string{p.Label, Dim(w, role), fmt.Sprintf("%d", p.Components), fix,
+			fmt.Sprintf("%d", p.Summary.Review), fmt.Sprintf("%d", p.Summary.Suppressed), fmt.Sprintf("%d", p.Summary.Total)})
+	}
+	fmt.Fprintln(w)
+	Section(w, "Projects", len(ps))
+	if len(rows) > 0 {
+		Table{
+			Headers: []string{"Project", "Role", "Packages", "Fix Now", "Review", "Suppressed", "Total"},
+			Align:   []Align{AlignLeft, AlignLeft, AlignRight, AlignRight, AlignRight, AlignRight, AlignRight},
+			MaxCol:  []int{56, 16, 0, 0, 0, 0, 0},
+			Rows:    rows,
+		}.Print(w)
+	}
+	if clean > 0 {
+		fmt.Fprintf(w, "  %s\n", Dim(w, fmt.Sprintf("%d more project%s with no findings", clean, plural(clean))))
+	}
+	if n := len(result.Meta.SkippedLockfiles); n > 0 {
+		fmt.Fprintf(w, "  %s\n", Dim(w, fmt.Sprintf("%d lockfile%s not scanned (vendored or test fixtures) — listed in the JSON output", n, plural(n))))
+	}
+}
+
+// renderSharedAdvisories lists advisories open in more than one project of a
+// multi-project scan: one fix pattern, many places.
+func renderSharedAdvisories(w io.Writer, findings []models.Finding) {
+	type adv struct {
+		id, pkg  string
+		projects map[string]bool
+		verdict  models.Verdict
+	}
+	by := map[string]*adv{}
+	var order []string
+	for _, f := range findings {
+		if f.Project == "" || f.Verdict == models.VerdictSuppressed {
+			continue
+		}
+		id := f.CveMatch.AdvisoryID()
+		a := by[id]
+		if a == nil {
+			a = &adv{id: id, pkg: f.Component.Name, projects: map[string]bool{}, verdict: f.Verdict}
+			by[id] = a
+			order = append(order, id)
+		}
+		a.projects[f.Project] = true
+		if f.Verdict.Rank() < a.verdict.Rank() {
+			a.verdict = f.Verdict
+		}
+	}
+	var shared []*adv
+	for _, id := range order {
+		if a := by[id]; len(a.projects) > 1 {
+			shared = append(shared, a)
+		}
+	}
+	if len(shared) == 0 {
+		return
+	}
+	sort.SliceStable(shared, func(i, j int) bool {
+		if shared[i].verdict.Rank() != shared[j].verdict.Rank() {
+			return shared[i].verdict.Rank() < shared[j].verdict.Rank()
+		}
+		if len(shared[i].projects) != len(shared[j].projects) {
+			return len(shared[i].projects) > len(shared[j].projects)
+		}
+		return shared[i].id < shared[j].id
+	})
+	total := len(shared)
+	if len(shared) > 8 {
+		shared = shared[:8]
+	}
+	fmt.Fprintln(w)
+	Section(w, "Open in several projects", total)
+	for _, a := range shared {
+		fmt.Fprintf(w, "    %-22s %-24s %s  %s\n", a.id, a.pkg, fmt.Sprintf("%2d projects", len(a.projects)), VerdictStyle(w, string(a.verdict)))
+	}
+	if total > len(shared) {
+		fmt.Fprintf(w, "  %s\n", Dim(w, fmt.Sprintf("+%d more", total-len(shared))))
+	}
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
 }

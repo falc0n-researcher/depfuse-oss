@@ -1,0 +1,40 @@
+# Advisories that only affect a project meeting a stated condition.
+#
+# Rules for adding an entry:
+#   - The advisory text itself must say that only projects meeting the
+#     condition are affected. A condition that merely makes the attack easier,
+#     or that a comment or blog post states, does not qualify.
+#   - Read the whole advisory. If it also describes a way in without the
+#     condition (a malicious web page reaching a localhost server, say), do not
+#     add it. Left out for that reason: GHSA-vg6x-rcgg-rjx6 (localhost servers
+#     are affected), GHSA-jqfw-vq24-v9c3 (the preview server is too) and
+#     GHSA-vfpm-58rq-9qcg (meeting "one of" its conditions is enough).
+#   - An advisory with several conditions, all required, may be listed under
+#     the one depfuse checks.
+#   - Bump `version` on every change.
+#
+# Conditions:
+#   vite-dev-server-exposed: the Vite dev server is exposed to the network with
+#   `--host` or the `server.host` option.
+version: "2026-12-30"
+conditions:
+  - id: vite-dev-server-exposed
+    package: vite
+    advisories:
+      - {id: GHSA-353f-5xf4-qw67, cve: CVE-2023-34092}
+      - {id: GHSA-8jhw-289h-jh2g, cve: CVE-2024-31207}
+      - {id: GHSA-x574-m823-4x7w, cve: CVE-2025-30208}
+      - {id: GHSA-4r4m-qw57-chr8, cve: CVE-2025-31125}
+      - {id: GHSA-xcj6-pq6g-qj4x, cve: CVE-2025-31486}
+      - {id: GHSA-356w-63v5-8wf4, cve: CVE-2025-32395}
+      - {id: GHSA-859w-5945-r5v3, cve: CVE-2025-46565}
+      - {id: GHSA-g4jq-h2w9-997c, cve: CVE-2025-58751}
+      - {id: GHSA-93m4-6634-74q7, cve: CVE-2025-62522}
+      - {id: GHSA-p9ff-h696-f583, cve: CVE-2026-39363}
+      - {id: GHSA-v2wj-q39q-566r, cve: CVE-2026-39364}
+      - {id: GHSA-4w7w-66w2-5vf9, cve: CVE-2026-39365}
+      - {id: GHSA-fx2h-pf6j-xcff, cve: CVE-2026-53571}
+      - {id: GHSA-rq7h-c2jc-7f22, cve: CVE-2026-112946}
+      - {id: GHSA-8g5g-mxqh-grgj, cve: CVE-2026-118662}
+      - {id: GHSA-p4f5-76q4-ffq7, cve: CVE-2026-140097}
+      - {id: GHSA-qppr-rxr4-jjq2, cve: CVE-2026-140098}

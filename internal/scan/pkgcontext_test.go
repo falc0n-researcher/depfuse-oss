@@ -10,7 +10,7 @@ import (
 func TestPackageNamesForContextIncludesTransitiveFindings(t *testing.T) {
 	findings := []models.Finding{{
 		Component: models.Component{Name: "qs", Version: "6.7.0", Direct: false},
-		Verdict:   models.VerdictOK,
+		Verdict:   models.VerdictReview,
 	}}
 	names := packageNamesForContext(findings, nil)
 	require.Equal(t, []string{"qs"}, names)

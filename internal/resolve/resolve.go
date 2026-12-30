@@ -67,9 +67,7 @@ func Resolve(opts Options) ([]models.Component, error) {
 		for _, c := range comps {
 			key := c.Name + "@" + c.Version + "|" + string(c.Scope)
 			if existing, ok := byKey[key]; ok {
-				if c.Direct && !existing.Direct {
-					byKey[key] = c
-				}
+				byKey[key] = mergeCopies(existing, c)
 				continue
 			}
 			byKey[key] = c
@@ -246,7 +244,7 @@ func resolveManifestGroup(root string, g resolveGroup) ([]models.Component, erro
 	case "npm":
 		comps, err = lockfile.ParseNPM(primary, deps, g.lockPath)
 	case "yarn":
-		comps, err = lockfile.ParseYarn(primary, deps, g.lockPath)
+		comps, err = lockfile.ParseYarnWorkspace(primary, g.manifests, deps, g.lockPath)
 	case "pnpm":
 		comps, err = lockfile.ParsePNPM(primary, deps, g.lockPath)
 	case "bun":
@@ -360,4 +358,72 @@ func ResolvePackage(ctx context.Context, nameVersion string) (models.Component, 
 		Direct:  true,
 		Path:    []string{name},
 	}, nil
+}
+
+// mergeCopies folds two installed copies of the same name@version into one
+// component. The representative copy is chosen deterministically (direct,
+// then app-resolvable, then the shortest and lexicographically first install
+// path), and dependents are unioned so reachability never sees fewer loaders
+// than actually exist — a safe-caller exemption must hold for every copy.
+func mergeCopies(a, b models.Component) models.Component {
+	keep, other := a, b
+	if preferCopy(b, a) {
+		keep, other = b, a
+	}
+	keep.DependentsKnown = a.DependentsKnown && b.DependentsKnown
+	seen := map[string]bool{}
+	var deps []string
+	for _, d := range append(append([]string(nil), keep.Dependents...), other.Dependents...) {
+		if !seen[d] {
+			seen[d] = true
+			deps = append(deps, d)
+		}
+	}
+	sort.Strings(deps)
+	keep.Dependents = deps
+	// The same version installed as both "lodash" and an alias: app code can
+	// import either name.
+	if len(a.ImportNames)+len(b.ImportNames) > 0 {
+		var names []string
+		have := map[string]bool{}
+		for _, n := range append(append([]string(nil), a.InstalledAs()...), b.InstalledAs()...) {
+			if !have[n] {
+				have[n] = true
+				names = append(names, n)
+			}
+		}
+		sort.Strings(names)
+		keep.ImportNames = names
+	}
+	return keep
+}
+
+func preferCopy(a, b models.Component) bool {
+	if a.Direct != b.Direct {
+		return a.Direct
+	}
+	ra, rb := models.AppResolvable(a.InstallPath), models.AppResolvable(b.InstallPath)
+	if ra != rb {
+		return ra
+	}
+	if len(a.InstallPath) != len(b.InstallPath) {
+		return len(a.InstallPath) < len(b.InstallPath)
+	}
+	return a.InstallPath < b.InstallPath
+}
+
+// ProjectManifests returns the package.json files a scan of root resolves:
+// the root manifest and its workspace members.
+func ProjectManifests(root string) ([]string, error) {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	return discoverManifests(abs)
+}
+
+// HasLockfile reports whether dir holds an npm, yarn, pnpm or bun lockfile.
+func HasLockfile(dir string) bool {
+	_, p := pickLockfileInDir(dir)
+	return p != ""
 }

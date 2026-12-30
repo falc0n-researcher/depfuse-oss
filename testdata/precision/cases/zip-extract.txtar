@@ -1,0 +1,7 @@
+# Method on a constructed object
+vulnerable: CVE-2026-76845 extractAllTo
+called: yes
+deps: adm-zip@0.5.16
+-- index.js --
+const Zip = require('adm-zip')
+new Zip('a.zip').extractAllTo('out')

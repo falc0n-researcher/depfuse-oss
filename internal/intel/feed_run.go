@@ -57,10 +57,12 @@ CREATE TABLE IF NOT EXISTS osv_npm (
   advisory_id TEXT NOT NULL,
   payload     TEXT NOT NULL,
   PRIMARY KEY (package, advisory_id)
-)`); err != nil {
+) WITHOUT ROWID`); err != nil {
 		return fmt.Errorf("osv_npm: %w", err)
 	}
-	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_osv_npm_pkg ON osv_npm(package)`); err != nil {
+	// The primary key already indexes lookups by package; this older
+	// duplicate index only doubled the table's footprint.
+	if _, err := s.db.Exec(`DROP INDEX IF EXISTS idx_osv_npm_pkg`); err != nil {
 		return fmt.Errorf("osv_npm index: %w", err)
 	}
 	if _, err := s.db.Exec(`
@@ -69,10 +71,11 @@ CREATE TABLE IF NOT EXISTS osv_npm_alias (
   package     TEXT NOT NULL,
   advisory_id TEXT NOT NULL,
   PRIMARY KEY (alias, package, advisory_id)
-)`); err != nil {
+) WITHOUT ROWID`); err != nil {
 		return fmt.Errorf("osv_npm_alias: %w", err)
 	}
-	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_osv_npm_alias ON osv_npm_alias(alias)`); err != nil {
+	// The primary key leads with alias, so a separate alias index is redundant.
+	if _, err := s.db.Exec(`DROP INDEX IF EXISTS idx_osv_npm_alias`); err != nil {
 		return fmt.Errorf("osv_npm_alias index: %w", err)
 	}
 	if _, err := s.db.Exec(`

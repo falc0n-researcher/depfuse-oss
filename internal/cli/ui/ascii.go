@@ -48,7 +48,7 @@ func ShowBanner(quiet bool, format string) bool {
 		return false
 	}
 	switch format {
-	case "json", "sarif":
+	case "json", "sarif", "openvex":
 		return false
 	default:
 		return true

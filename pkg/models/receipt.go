@@ -4,6 +4,9 @@ package models
 type ReceiptKind string
 
 const (
+	ReceiptCompromised    ReceiptKind = "Compromised"
+	ReceiptReachability   ReceiptKind = "Reachability"
+	ReceiptCondition      ReceiptKind = "Condition"
 	ReceiptKEV            ReceiptKind = "KEV"
 	ReceiptNuclei         ReceiptKind = "Nuclei"
 	ReceiptMSF            ReceiptKind = "Metasploit"

@@ -1,0 +1,8 @@
+# devDependency used by a build script only
+vulnerable: CVE-2021-23337 template
+called: no
+dev: lodash@4.17.20
+-- index.js --
+console.log('hi')
+-- scripts/build.js --
+require('lodash').template('hi')

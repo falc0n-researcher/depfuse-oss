@@ -148,6 +148,11 @@ func downloadBytes(ctx context.Context, url string, limit int64) ([]byte, error)
 	return io.ReadAll(io.LimitReader(resp.Body, limit))
 }
 
+// kevJSONMaxBytes caps the extracted KEV JSON. The VulnCheck file passed
+// 100 MB in late 2026; a silent cut at a smaller cap surfaced only as
+// "unexpected end of JSON input".
+const kevJSONMaxBytes = 512 << 20
+
 func parseKEVZip(zipBytes []byte) ([]vcKEVEntry, error) {
 	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
 	if err != nil {
@@ -162,10 +167,13 @@ func parseKEVZip(zipBytes []byte) ([]vcKEVEntry, error) {
 		if err != nil {
 			return nil, err
 		}
-		jsonData, err = io.ReadAll(io.LimitReader(rc, 64<<20)) // 64 MB cap for extracted entry
+		jsonData, err = io.ReadAll(io.LimitReader(rc, kevJSONMaxBytes+1))
 		rc.Close()
 		if err != nil {
 			return nil, err
+		}
+		if int64(len(jsonData)) > kevJSONMaxBytes {
+			return nil, fmt.Errorf("KEV: %s exceeds %d MB; refusing a truncated parse", f.Name, kevJSONMaxBytes>>20)
 		}
 		break
 	}

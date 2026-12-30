@@ -4,7 +4,6 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"time"
 )
 
 // FetchHTTPStatus performs a bounded GET request.
@@ -13,7 +12,9 @@ func FetchHTTPStatus(ctx context.Context, url string) (int, []byte, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	client := &http.Client{Timeout: 120 * time.Second}
+	// The feed context carries the deadline (collector feedTimeouts); a short
+	// client timeout here cut 10 MB downloads off on slow links.
+	client := &http.Client{}
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, err

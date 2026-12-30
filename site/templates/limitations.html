@@ -1,0 +1,79 @@
+{{define "main"}}
+<div class="wrap doc">
+{{template "docnav" .}}
+<article class="prose">
+<h1>Limitations</h1>
+<p class="lead">What Depfuse claims, what it does not, and where its answers are weaker. The rule throughout: when Depfuse cannot prove a finding is safe, the finding stays open. Read this before trusting a suppression.</p>
+
+<h2 id="open">What stays open, and why<a class="anchor" href="#open" aria-label="Link to this section">#</a></h2>
+<p>These cases are never suppressed. They show as REVIEW, or as FIX NOW when exploit evidence exists, with the reason in the finding.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>Case</th><th>What you see</th><th>Why</th></tr></thead>
+  <tbody>
+    <tr><td>A vulnerable copy loaded by another package</td><td>Reachability <em>unresolved</em></td><td>Calls inside dependencies are not traced, so the use cannot be ruled out</td></tr>
+    <tr><td>An advisory with no curated vulnerable functions</td><td>Reachability <em>unresolved</em></td><td>There is nothing to look for in your code</td></tr>
+    <tr><td>A dependency that could not be resolved (private registry, not found, login needed, network error, offline)</td><td>Listed with its reason; the scan is marked incomplete and <code>--ci</code> exits 1</td><td>An unpinned version cannot be matched, and a clean result would be a guess</td></tr>
+    <tr><td>A project with only <code>package.json</code>, scanned offline</td><td>Ranges stay unresolved (<code>offline-mode</code>)</td><td>Picking a version needs the registry</td></tr>
+    <tr><td>yarn, pnpm and bun lockfiles</td><td>Development-only findings, as for npm, but never "not loaded"</td><td>Scope follows the lockfile's resolved dependency graph, as npm's <code>dev</code> flag does. These lockfiles do not record which packages run install scripts (pnpm 9, yarn, bun) or what a declared package's commands are called (pnpm), so nothing is claimed unused. pnpm 5 and 6 record install scripts</td></tr>
+    <tr><td>A yarn, pnpm or bun lockfile with an entry that does not resolve</td><td>No development-only claim for that project; paths marked <em>unranked</em></td><td>One missing edge could hide a production path, so the whole graph is treated as inexact</td></tr>
+    <tr><td>A development dependency that app code imports (react kept in <code>devDependencies</code>)</td><td>Stays REVIEW or FIX NOW, with the importing file named</td><td>A bundler ships whatever app code imports, whichever section of <code>package.json</code> declares it</td></tr>
+    <tr><td>A weaponized development dependency (a dev-server flaw in KEV)</td><td>FIX NOW, labelled development-only</td><td>It runs on developer and CI machines, which hold credentials</td></tr>
+    <tr><td>A weaponized Vite dev-server flaw, in a project that never exposes the dev server</td><td>REVIEW, with the condition and what was checked</td><td>The advisory says only projects using <code>--host</code> or <code>server.host</code> are affected. If the check finds either, or cannot tell, the finding stays FIX NOW</td></tr>
+    <tr><td>An advisory with no fixed release</td><td>“no fix yet”; the roll-up offers no upgrade</td><td>There is no version to name</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="blind">What Depfuse cannot see<a class="anchor" href="#blind" aria-label="Link to this section">#</a></h2>
+<ul>
+  <li><strong>A malicious release with no advisory yet.</strong> The compromised tier relies on published OSV <code>MAL-</code> records, GitHub malware advisories and a short curated list of sabotaged releases. A brand-new malicious version is invisible until one of those exists. The daily bundle can add up to a day on top; <code>--online</code> matches against live OSV.</li>
+  <li><strong>Packages from git, a tarball URL or a local path</strong> are matched by the name and version their lockfile entry records. An advisory about the registry release may not describe what you installed.</li>
+  <li><strong>Peer dependencies</strong> are counted but not matched against OSV.</li>
+  <li><strong>Packages loaded without being declared.</strong> A package counts as not loaded when nothing in the project names it and every package that depends on it is itself unused. A package that requires another without declaring it (a phantom dependency), a tool run from a global install or from a CI file outside the repository, and <code>NODE_OPTIONS=--require …</code> set in an <code>.env</code> file (Depfuse never reads <code>.env</code>, <code>.npmrc</code> or key files) are not seen.</li>
+  <li><strong>A dev server exposed outside the repository.</strong> The Vite condition is read from files: npm scripts, shell scripts, Dockerfiles, docs and vite configs across the git repository. A flag typed by hand, a tunnel or proxy in front of localhost, or a Vite plugin that changes the host is not seen.</li>
+  <li><strong>Packages loaded by a computed name.</strong> A development-only package counts as not shipped when no shipping source names it or any package that loads it. A <code>require()</code> whose name is built at runtime, or a deploy that installs development dependencies anyway (<code>npm install</code> without <code>--omit=dev</code> in a Dockerfile), is not seen.</li>
+  <li><strong>Other ecosystems.</strong> Only npm.</li>
+</ul>
+
+<h2 id="never">What Depfuse never does<a class="anchor" href="#never" aria-label="Link to this section">#</a></h2>
+<ul>
+  <li><strong>Upload your code or lockfile.</strong> By default matching runs against the local bundle. <code>--online</code>, package lookups, repository URLs and manifest-only projects send package names and versions to OSV and the npm registry, nothing else. There is no telemetry.</li>
+  <li><strong>Run package code.</strong> It reads lockfiles and source; it never runs <code>npm install</code> or install scripts. The only program it starts is <code>git</code>, to clone a repository you name or to fetch Nuclei templates during <code>depfuse collect</code>.</li>
+  <li><strong>Suppress what it cannot rule out.</strong> See <a href="#open">What stays open</a>.</li>
+  <li><strong>Lower a compromised version.</strong> It is FIX NOW whatever reachability, <code>.depfuseignore</code> or accepted-risk decisions say.</li>
+  <li><strong>Replace a database you built.</strong> A <code>depfuse collect</code> database is never overwritten by the daily bundle.</li>
+</ul>
+
+<h2 id="scope">Scope<a class="anchor" href="#scope" aria-label="Link to this section">#</a></h2>
+<div class="table-wrap"><table>
+  <thead><tr><th>Depfuse does</th><th>Depfuse does not</th></tr></thead>
+  <tbody>
+    <tr><td>Match pinned npm versions to OSV advisories, malware records included</td><td>Cover other ecosystems or catch malware before an advisory exists</td></tr>
+    <tr><td>Check app code for calls to curated vulnerable functions</td><td>Trace calls inside dependencies or follow data flow</td></tr>
+    <tr><td>Rank public exploit evidence</td><td>Prove a finding is exploitable in your deployment</td></tr>
+    <tr><td>Cite a receipt for every verdict</td><td>Replace SAST, DAST or a code review</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="reachability">Reachability<a class="anchor" href="#reachability" aria-label="Link to this section">#</a></h2>
+<ul>
+  <li><strong>Most findings stay open.</strong> A copy that another package loads cannot be ruled out, because calls inside that package are not traced. In real projects that is most transitive findings.</li>
+  <li><strong>Curated data bounds what can be decided.</strong> Advisories without an entry are never suppressed, whatever your code does.</li>
+  <li><strong>“Reachable” means used, not exposed.</strong> A call to the vulnerable function does not show that attacker input reaches it, or that a configuration-dependent advisory applies.</li>
+  <li><strong>Suppressions are claims to check.</strong> Code the analyzer cannot see (generated files, unusual loaders, strings built at runtime) can hide a real use. Every suppression states its reason.</li>
+</ul>
+
+<h2 id="data">Data and coverage<a class="anchor" href="#data" aria-label="Link to this section">#</a></h2>
+<ul>
+  <li><strong>Daily bundle.</strong> The default index is up to a day old, and its exploit evidence is CISA KEV, EPSS, Nuclei templates and Metasploit modules. Exploit-DB entries and public proof-of-concept repositories need <code>depfuse collect</code>: Exploit-DB's index is GPL-licensed, so the bundle does not redistribute it. On the demo project the bundle and a full collect both give 8 FIX NOW findings.</li>
+  <li><strong>Embedded snapshot.</strong> With no network on the first run, only weaponized advisories are indexed. The coverage banner says which index served a scan (<code>meta.coverage.snapshotMode</code>).</li>
+  <li><strong>Registry.</strong> Only <code>registry.npmjs.org</code> is queried. Unresolved dependencies are listed with the reason and mark the scan incomplete.</li>
+  <li><strong>PoC metadata</strong> is weaker evidence than a validated exploit, and is searched only for CVEs already in other feeds.</li>
+  <li><strong>VulnCheck XDB</strong> is cited but does not change the tier.</li>
+</ul>
+
+<h2 id="report">Report a gap<a class="anchor" href="#report" aria-label="Link to this section">#</a></h2>
+<p>Found a wrong verdict? <a href="{{.Site.Repo}}/issues" rel="noopener">Open an issue</a> with the CVE, the package version, what you expected and the evidence.</p>
+{{template "pager" .}}
+</article>
+</div>
+{{end}}

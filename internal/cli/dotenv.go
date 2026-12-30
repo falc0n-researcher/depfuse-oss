@@ -2,11 +2,25 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"os"
 	"strings"
+
+	"github.com/falc0n-researcher/depfuse-oss/internal/safefile"
 )
 
-// loadDotEnv reads KEY=VALUE pairs from .env files without overriding existing env.
+// dotEnvKeys are the only variables taken from a .env file. The current
+// directory is usually the project being scanned, whose author may be hostile:
+// any other name there could replace the advisory data (DEPFUSE_BUNDLE_URL,
+// DEPFUSE_INTEL_DB), route traffic (HTTPS_PROXY) or run a command through git
+// (GIT_SSH_COMMAND).
+var dotEnvKeys = map[string]bool{
+	"DEPFUSE_VULNCHECK_TOKEN": true,
+	"VULNCHECK_TOKEN":         true,
+	"GITHUB_TOKEN":            true,
+}
+
+// loadDotEnv reads feed tokens from .env files without overriding existing env.
 // Searches the current directory, then parents up to three levels.
 func loadDotEnv() {
 	if os.Getenv("DEPFUSE_VULNCHECK_TOKEN") != "" {
@@ -44,13 +58,11 @@ func parentDir(path string) string {
 }
 
 func parseDotEnvFile(path string) error {
-	f, err := os.Open(path)
+	data, err := safefile.Read(path, 1<<20)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(bytes.NewReader(data))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -63,7 +75,7 @@ func parseDotEnvFile(path string) error {
 		key = strings.TrimSpace(key)
 		val = strings.TrimSpace(val)
 		val = strings.Trim(val, `"'`)
-		if key == "" || os.Getenv(key) != "" {
+		if !dotEnvKeys[key] || os.Getenv(key) != "" {
 			continue
 		}
 		_ = os.Setenv(key, val)

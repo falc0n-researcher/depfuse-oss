@@ -10,6 +10,7 @@ import (
 	"github.com/falc0n-researcher/depfuse-oss/internal/intel"
 	"github.com/falc0n-researcher/depfuse-oss/internal/scan"
 	"github.com/falc0n-researcher/depfuse-oss/internal/testdata"
+	"github.com/falc0n-researcher/depfuse-oss/internal/testutil/httpcassette"
 	"github.com/stretchr/testify/require"
 )
 
@@ -63,7 +64,7 @@ func TestScanCIHold(t *testing.T) {
 		DBPath:  dbPath,
 		Format:  "json",
 		CI:      true,
-		FailOn:  "T0,T1",
+		FailOn:  "fix-now",
 	})
 	require.NoError(t, err)
 	require.Equal(t, 0, code)
@@ -86,14 +87,9 @@ func TestFalsePositiveCorpus(t *testing.T) {
 	require.Equal(t, 0, result.Summary.FixNow)
 }
 
+// TestMain routes all seeding HTTP traffic (OSV, npm registry) through the
+// recorded cassette so these tests never depend on live APIs. Set
+// DEPFUSE_CASSETTE=record to refresh testdata/cassettes/seed.json.gz.
 func TestMain(m *testing.M) {
-	if root, err := os.Getwd(); err == nil {
-		for dir := root; dir != "/"; dir = filepath.Dir(dir) {
-			if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-				_ = testdata.EnsureIntelDB(dir)
-				break
-			}
-		}
-	}
-	os.Exit(m.Run())
+	os.Exit(httpcassette.Main(m, func(root string) { _ = testdata.EnsureIntelDB(root) }))
 }

@@ -1,0 +1,6 @@
+# Installed, never imported
+vulnerable: CVE-2021-23337 template
+called: no
+deps: lodash@4.17.20
+-- index.js --
+console.log('hi')

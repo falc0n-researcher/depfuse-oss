@@ -12,10 +12,9 @@
   image: golang:1.25-alpine
   stage: test
   variables:
-    DEPFUSE_FAIL_ON: "P0,P1"
+    DEPFUSE_FAIL_ON: "fix-now"
   before_script:
     - go install github.com/falc0n-researcher/depfuse-oss/cmd/depfuse@latest
-    - depfuse collect --quiet
   script:
     - depfuse scan . --ci --fail-on "${DEPFUSE_FAIL_ON}" --format json
   rules:

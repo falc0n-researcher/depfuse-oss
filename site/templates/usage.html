@@ -1,0 +1,84 @@
+{{define "main"}}
+<div class="wrap doc">
+{{template "docnav" .}}
+<article class="prose">
+<h1>Usage</h1>
+<p class="lead">Scan a project, look up a package or a CVE, gate CI on exploitable findings, and record risk you accept.</p>
+
+<h2 id="scan">Scan a project<a class="anchor" href="#scan" aria-label="Link to this section">#</a></h2>
+<pre><code>depfuse scan .                                  <span class="c"># this directory</span>
+depfuse scan https://github.com/org/repo       <span class="c"># cloned to a temp dir</span>
+depfuse scan ./api ./web ../docs-site           <span class="c"># several projects, one report</span>
+depfuse scan . --format html --out-dir reports  <span class="c"># self-contained report</span>
+depfuse scan . --format openvex > depfuse.vex.json</code></pre>
+<p>A scan covers every npm project under the path: the top-level <code>package.json</code> with its workspaces, and each directory below with its own lockfile. <code>node_modules</code>, <code>vendor</code>, <code>testdata</code> and <code>fixtures</code> are skipped, and lockfiles found there are listed, not dropped. With more than one project, or several paths and repository URLs, each project is analysed on its own and the results combine into one report: a table of projects, the advisories open in several of them, and a project name on every finding.</p>
+<p>A scan prints one screen: the verdict counts, the FIX NOW packages with their exploit evidence, where the code calls them and the version that fixes them, the upgrades that clear the most advisories, and a line for the rest. <code>--full</code> lists every finding by verdict with its receipts:</p>
+<pre class="term"><code>FIX NOW because:
+  • [Reach] next@15.1.0 reached via src/middleware.ts
+  • [KEV]   Listed in VulnCheck KEV
+  • [Nuc]   Nuclei template exists
+  • [Exposure] package-lock.json pins next@15.1.0 (production · direct)</code></pre>
+<p>See <a href="{{.Base}}how-it-works/">How it works</a> for what each verdict means.</p>
+
+<h2 id="formats">Output formats<a class="anchor" href="#formats" aria-label="Link to this section">#</a></h2>
+<div class="table-wrap"><table>
+  <thead><tr><th><code>--format</code></th><th>Use</th></tr></thead>
+  <tbody>
+    <tr><td><code>cli</code></td><td>Terminal (default): one screen; <code>--full</code> for every finding, <code>--verbose</code> adds briefings, <code>--tree</code> prints the dependency tree</td></tr>
+    <tr><td><code>json</code>, <code>jsonl</code></td><td>Automation; schema in <code>schemas/</code></td></tr>
+    <tr><td><code>html</code></td><td>One-file report: funnel, call paths, triage math</td></tr>
+    <tr><td><code>sarif</code></td><td>Code scanning, with each call path as a code flow</td></tr>
+    <tr><td><code>openvex</code></td><td>Suppressions as <code>not_affected</code> for other scanners</td></tr>
+  </tbody>
+</table></div>
+<p>With <code>SOURCE_DATE_EPOCH</code> set, JSON, SARIF and OpenVEX are byte-identical for the same input and intelligence snapshot (<code>meta.snapshotHash</code>).</p>
+
+<h2 id="lookups">Look up a package or a CVE<a class="anchor" href="#lookups" aria-label="Link to this section">#</a></h2>
+<pre><code>depfuse package express@4.17.1 --depth 2   <span class="c"># resolves the tree from the registry</span>
+depfuse cve CVE-2025-29927 --timeline       <span class="c"># exploit evidence for one CVE</span></code></pre>
+<img class="demo" src="{{.Base}}assets/demo.gif" alt="Terminal recording: depfuse package express@4.17.1 resolves 47 packages and classifies 12 CVE matches" width="1026" height="823" loading="lazy" decoding="async">
+<p class="small">Package lookups have no app code, so they give only <span class="v v-fix">FIX NOW</span> and <span class="v v-review">REVIEW</span>. <code>depfuse cve</code> answers with advisory verdicts: PATCH NOW, PATCH SOON or WATCH.</p>
+
+<h2 id="ci">Gate CI<a class="anchor" href="#ci" aria-label="Link to this section">#</a></h2>
+<p><code>--ci</code> exits 1 on FIX NOW findings, or when coverage is incomplete (no lockfile, or dependencies that could not be resolved).</p>
+<pre><code>name: depfuse
+on: [pull_request]
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: go install github.com/falc0n-researcher/depfuse-oss/cmd/depfuse@latest
+      - run: depfuse scan . --ci --format sarif > depfuse.sarif</code></pre>
+<div class="table-wrap"><table>
+  <thead><tr><th>Policy</th><th><code>--fail-on</code></th></tr></thead>
+  <tbody>
+    <tr><td>Reachable and weaponized (default)</td><td><code>fix-now</code></td></tr>
+    <tr><td>Anything not proven unreached</td><td><code>fix-now,review</code></td></tr>
+    <tr><td>Report only</td><td><code>none</code></td></tr>
+  </tbody>
+</table></div>
+<p class="small">Cache <code>~/.depfuse/intel.db</code> between runs. <code>depfuse doctor --ci</code> also lints your workflows for unpinned actions and risky triggers.</p>
+
+<h2 id="lockfiles">Lockfiles<a class="anchor" href="#lockfiles" aria-label="Link to this section">#</a></h2>
+<div class="table-wrap"><table>
+  <thead><tr><th>Lockfile</th><th>Dependency paths</th></tr></thead>
+  <tbody>
+    <tr><td><code>package-lock.json</code> v1–v3, <code>npm-shrinkwrap.json</code></td><td>Exact</td></tr>
+    <tr><td><code>yarn.lock</code> (v1, Berry), <code>pnpm-lock.yaml</code>, <code>bun.lock</code></td><td>Flat, marked <em>unranked</em></td></tr>
+    <tr><td><code>bun.lockb</code></td><td>Not supported</td></tr>
+  </tbody>
+</table></div>
+<p>Without a lockfile the scan is marked <strong>SCAN INCOMPLETE</strong> and exits 1. Dependencies that cannot be resolved (private registry, auth, offline) are listed with the reason, never dropped.</p>
+
+<h2 id="decisions">Accept a risk, and get told when it changes<a class="anchor" href="#decisions" aria-label="Link to this section">#</a></h2>
+<pre><code>depfuse decisions record CVE-2019-11358 --as accept \
+  --reason "jquery only in internal admin" --package jquery --version 3.2.1
+depfuse watch .                              <span class="c"># reopens on new evidence</span>
+depfuse decisions explain CVE-2019-11358     <span class="c"># evidence then vs. now</span></code></pre>
+<p>A decision reopens when the CVE enters KEV, its evidence tier rises, or EPSS crosses 0.90.</p>
+{{template "pager" .}}
+</article>
+</div>
+{{end}}

@@ -5,10 +5,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/falc0n-researcher/depfuse-oss/internal/remediation"
 	"github.com/falc0n-researcher/depfuse-oss/internal/semver"
 	"github.com/falc0n-researcher/depfuse-oss/pkg/models"
 )
@@ -25,12 +27,22 @@ type NPMAdvisory struct {
 	References []string      `json:"refs,omitempty"`
 	Ranges     []NPMInterval `json:"ranges,omitempty"`
 	Versions   []string      `json:"versions,omitempty"`
+	Malicious  bool          `json:"mal,omitempty"`
+	// compact is set by Compact: the record carries no alias index rows, to
+	// keep the daily bundle small. Lookups by its own id still work.
+	compact bool
 }
 
-// NPMInterval is a half-open affected interval [Introduced, Fixed).
+// NPMInterval is an affected interval: [Introduced, Fixed), or
+// [Introduced, LastAffected] when the advisory gives a last affected version
+// instead of a fix. With neither, every version from Introduced on.
 type NPMInterval struct {
-	Introduced string `json:"i,omitempty"`
-	Fixed      string `json:"f,omitempty"`
+	Introduced   string `json:"i,omitempty"`
+	Fixed        string `json:"f,omitempty"`
+	LastAffected string `json:"l,omitempty"`
+	// Below ends an interval that has no fix: affected versions are < Below.
+	// It is not a fixed version. See closeOpenRanges.
+	Below string `json:"b,omitempty"`
 }
 
 // --- OSV export parsing ---
@@ -51,16 +63,25 @@ type osvExportRecord struct {
 		Ranges []struct {
 			Type   string `json:"type"`
 			Events []struct {
-				Introduced string `json:"introduced"`
-				Fixed      string `json:"fixed"`
+				Introduced   string `json:"introduced"`
+				Fixed        string `json:"fixed"`
+				LastAffected string `json:"last_affected"`
 			} `json:"events"`
 		} `json:"ranges"`
-		Versions []string `json:"versions"`
+		Versions         []string `json:"versions"`
+		DatabaseSpecific struct {
+			// LastKnown is GitHub's own range when no fix is published for
+			// it, such as "< 4.0.0". OSV's events leave that range open.
+			LastKnown string `json:"last_known_affected_version_range"`
+		} `json:"database_specific"`
 	} `json:"affected"`
 	References []struct {
 		URL string `json:"url"`
 	} `json:"references"`
-	Withdrawn string `json:"withdrawn"`
+	Withdrawn        string `json:"withdrawn"`
+	DatabaseSpecific struct {
+		CWEIDs []string `json:"cwe_ids"`
+	} `json:"database_specific"`
 }
 
 // ParseOSVNPMZip parses an OSV ecosystem export (all.zip) into per-package
@@ -97,13 +118,10 @@ func advisoriesFromRecord(rec osvExportRecord) []NPMAdvisory {
 	if rec.ID == "" || rec.Withdrawn != "" {
 		return nil
 	}
-	// Skip OSV malicious-package (malware/typosquat) advisories. They are the
-	// bulk of the npm export, carry no exploit signal (always Watch/Quiet), and
-	// belong to supply-chain malware detection, not exploit-risk-ranked CVE
-	// triage. Excluding them keeps the offline index small and noise-free.
-	if isMalwareAdvisory(rec.ID, rec.Aliases) {
-		return nil
-	}
+	// Malicious-package records (OSV MAL-, or a GitHub advisory filed as
+	// embedded malicious code) are kept and flagged: a version an attacker
+	// published is the most urgent finding a lockfile can have.
+	malicious := models.MaliciousAdvisory(rec.ID, rec.Summary, rec.Aliases, rec.DatabaseSpecific.CWEIDs)
 	severity := ""
 	if len(rec.Severity) > 0 {
 		severity = rec.Severity[0].Score
@@ -114,7 +132,11 @@ func advisoriesFromRecord(rec osvExportRecord) []NPMAdvisory {
 			refs = append(refs, r.URL)
 		}
 	}
+	// An advisory can list the same package in several affected entries, one
+	// per release line (vitest GHSA-9crc-q9x8-hgqq has four). They are merged
+	// into one record per package: the index keeps one row per (package, id).
 	var out []NPMAdvisory
+	byPkg := map[string]int{}
 	for _, aff := range rec.Affected {
 		if !strings.EqualFold(aff.Package.Ecosystem, "npm") || aff.Package.Name == "" {
 			continue
@@ -136,17 +158,37 @@ func advisoriesFromRecord(rec osvExportRecord) []NPMAdvisory {
 					intervals = append(intervals, cur)
 					open = false
 				}
+				if ev.LastAffected != "" {
+					cur.LastAffected = ev.LastAffected
+					intervals = append(intervals, cur)
+					open = false
+				}
 			}
 			if open {
+				if below, ok := strings.CutPrefix(aff.DatabaseSpecific.LastKnown, "< "); ok {
+					cur.Below = below
+				}
 				intervals = append(intervals, cur)
 			}
 		}
-		// Ranges are authoritative and compact; the enumerated versions list can
-		// be huge, so only retain it when there are no ranges to match against.
+		// A version is affected when a range covers it or the list names it.
+		// The list can be huge, so only versions no range covers are kept.
 		versions := aff.Versions
 		if len(intervals) > 0 {
 			versions = nil
+			ranges := NPMAdvisory{Ranges: append([]NPMInterval(nil), intervals...)}
+			for _, v := range aff.Versions {
+				if !ranges.affects(v) {
+					versions = append(versions, v)
+				}
+			}
 		}
+		if i, seen := byPkg[aff.Package.Name]; seen {
+			out[i].Ranges = append(out[i].Ranges, intervals...)
+			out[i].Versions = append(out[i].Versions, versions...)
+			continue
+		}
+		byPkg[aff.Package.Name] = len(out)
 		out = append(out, NPMAdvisory{
 			Package:    aff.Package.Name,
 			ID:         rec.ID,
@@ -157,23 +199,37 @@ func advisoriesFromRecord(rec osvExportRecord) []NPMAdvisory {
 			References: refs,
 			Ranges:     intervals,
 			Versions:   versions,
+			Malicious:  malicious,
 		})
+	}
+	for i := range out {
+		closeOpenRanges(out[i].Ranges)
 	}
 	return out
 }
 
-// isMalwareAdvisory reports whether an advisory is an OSV malicious-package
-// record (id or any alias prefixed "MAL-").
-func isMalwareAdvisory(id string, aliases []string) bool {
-	if strings.HasPrefix(id, "MAL-") {
-		return true
-	}
-	for _, a := range aliases {
-		if strings.HasPrefix(a, "MAL-") {
-			return true
+// closeOpenRanges keeps the Below bound only where the same advisory gives the
+// next release line its own range. nuxt GHSA-vjh5-4x84-xrqp says 3.x is
+// affected with no fix ("< 4.0.0") and 4.x is fixed in 4.6.2; read as open, the
+// 3.x range would report 4.6.2 and every later version too. Elsewhere the bound
+// may only be the newest release when the advisory was written, so the range
+// stays open.
+func closeOpenRanges(ranges []NPMInterval) {
+	for i, iv := range ranges {
+		if iv.Below == "" {
+			continue
+		}
+		next := false
+		for j, other := range ranges {
+			if j != i && other.Introduced != "" && other.Introduced != "0" &&
+				semver.CompareStr(other.Introduced, iv.Below) >= 0 {
+				next = true
+			}
+		}
+		if !next {
+			ranges[i].Below = ""
 		}
 	}
-	return false
 }
 
 // --- Store: write ---
@@ -212,6 +268,9 @@ ON CONFLICT(package, advisory_id) DO UPDATE SET payload=excluded.payload`)
 			return n, err
 		}
 		n++
+		if a.compact {
+			continue
+		}
 		ids := append([]string{a.ID}, a.Aliases...)
 		for _, id := range ids {
 			if id != "" {
@@ -226,12 +285,17 @@ ON CONFLICT(package, advisory_id) DO UPDATE SET payload=excluded.payload`)
 }
 
 // ResetOSVNPM clears the offline advisory index (called before a fresh import).
+//
+// It also clears osv_cache, the per-version match cache that is consulted
+// before the index: cached answers were computed from an older index (or an
+// older OSV API answer) and would otherwise outlive it.
 func (s *Store) ResetOSVNPM() error {
-	if _, err := s.db.Exec(`DELETE FROM osv_npm`); err != nil {
-		return err
+	for _, table := range []string{"osv_npm", "osv_npm_alias", "osv_cache"} {
+		if _, err := s.db.Exec(`DELETE FROM ` + table); err != nil {
+			return err
+		}
 	}
-	_, err := s.db.Exec(`DELETE FROM osv_npm_alias`)
-	return err
+	return nil
 }
 
 // --- Store: read / match ---
@@ -263,14 +327,36 @@ func (s *Store) MatchNPM(name, version string) ([]models.CveMatch, bool) {
 	if !s.HasOSVNPM() {
 		return nil, false
 	}
+	seen := map[string]int{}
+	var out []models.CveMatch
+	for _, adv := range s.npmAdvisories(name) {
+		if !adv.affects(version) {
+			continue
+		}
+		m := adv.toCveMatch()
+		key := m.CVEID
+		if key == "" {
+			key = m.OSVID
+		}
+		if i, dup := seen[key]; dup {
+			remediation.MergeAdvisories(&out[i], m, name, version)
+			continue
+		}
+		seen[key] = len(out)
+		out = append(out, m)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].AdvisoryID() < out[j].AdvisoryID() })
+	return out, true
+}
+
+// npmAdvisories returns every indexed advisory for a package.
+func (s *Store) npmAdvisories(name string) []NPMAdvisory {
 	rows, err := s.db.Query(`SELECT payload FROM osv_npm WHERE package=?`, name)
 	if err != nil {
-		return nil, true
+		return nil
 	}
 	defer rows.Close()
-
-	seen := map[string]bool{}
-	var out []models.CveMatch
+	var out []NPMAdvisory
 	for rows.Next() {
 		var payload string
 		if err := rows.Scan(&payload); err != nil {
@@ -280,22 +366,59 @@ func (s *Store) MatchNPM(name, version string) ([]models.CveMatch, bool) {
 		if err := json.Unmarshal([]byte(payload), &adv); err != nil {
 			continue
 		}
-		if !adv.affects(version) {
-			continue
-		}
-		m := adv.toCveMatch()
-		key := m.CVEID
-		if key == "" {
-			key = m.OSVID
-		}
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		out = append(out, m)
+		out = append(out, adv)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].AdvisoryID() < out[j].AdvisoryID() })
-	return out, true
+	return out
+}
+
+// PackageCatalog answers questions about any version of one package from the
+// offline index. It implements remediation.Catalog.
+type PackageCatalog struct {
+	advisories []NPMAdvisory
+	affecting  map[string]int
+}
+
+// Catalog returns the package's catalog, or nil when there is no index or it
+// holds nothing on the package, so that "not checked" is not read as "clean".
+func (s *Store) Catalog(name string) *PackageCatalog {
+	if !s.HasOSVNPM() {
+		return nil
+	}
+	advs := s.npmAdvisories(name)
+	if len(advs) == 0 {
+		return nil
+	}
+	return &PackageCatalog{advisories: advs, affecting: map[string]int{}}
+}
+
+// FixedVersions lists the fixed versions named by any advisory.
+func (c *PackageCatalog) FixedVersions() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, a := range c.advisories {
+		for _, v := range a.fixes() {
+			if !seen[v] {
+				seen[v] = true
+				out = append(out, v)
+			}
+		}
+	}
+	return out
+}
+
+// Affecting counts the advisories that affect version, one per CVE.
+func (c *PackageCatalog) Affecting(version string) int {
+	if n, ok := c.affecting[version]; ok {
+		return n
+	}
+	ids := map[string]bool{}
+	for _, a := range c.advisories {
+		if a.affects(version) {
+			ids[a.toCveMatch().CVEID] = true
+		}
+	}
+	c.affecting[version] = len(ids)
+	return len(ids)
 }
 
 // OSVNPMPackagesForAlias returns npm package names affected by an advisory id
@@ -308,10 +431,14 @@ func (s *Store) OSVNPMPackagesForAlias(ids ...string) []models.AffectedPackage {
 		if id == "" {
 			continue
 		}
+		// Compact (bundle) malware records have no alias rows, so also match
+		// the advisory id itself.
 		rows, err := s.db.Query(`
 SELECT n.payload FROM osv_npm_alias a
 JOIN osv_npm n ON n.package = a.package AND n.advisory_id = a.advisory_id
-WHERE a.alias = ?`, id)
+WHERE a.alias = ?
+UNION
+SELECT payload FROM osv_npm WHERE advisory_id = ?`, id, id)
 		if err != nil {
 			continue
 		}
@@ -329,9 +456,10 @@ WHERE a.alias = ?`, id)
 			}
 			seen[adv.Package] = true
 			out = append(out, models.AffectedPackage{
-				Name:         adv.Package,
-				Ecosystem:    "npm",
-				FixedVersion: adv.firstFixed(),
+				Name:          adv.Package,
+				Ecosystem:     "npm",
+				FixedVersion:  adv.firstFixed(),
+				FixedVersions: adv.fixes(),
 			})
 		}
 		rows.Close()
@@ -341,6 +469,20 @@ WHERE a.alias = ?`, id)
 }
 
 // --- advisory evaluation ---
+
+var numericPrefix = regexp.MustCompile(`^\d+(\.\d+){0,2}`)
+
+// bound makes a range bound comparable: one that is not semver ("0.6.0rc1")
+// is read as its numeric part.
+func bound(v string) string {
+	if _, ok := semver.Parse(v); ok || v == "" {
+		return v
+	}
+	if p := numericPrefix.FindString(v); p != "" {
+		return p
+	}
+	return v
+}
 
 func (a NPMAdvisory) affects(version string) bool {
 	if _, ok := semver.Parse(version); !ok {
@@ -352,19 +494,41 @@ func (a NPMAdvisory) affects(version string) bool {
 		}
 	}
 	for _, iv := range a.Ranges {
-		lo := iv.Introduced
-		if lo == "" || lo == "0" {
-			lo = "0.0.0"
+		// "0" means before any version, so it covers 0.0.0 prereleases such
+		// as react's 0.0.0-experimental builds.
+		lo, fixed := bound(iv.Introduced), bound(iv.Fixed)
+		if lo != "" && lo != "0" {
+			if semver.CompareStr(version, lo) < 0 {
+				continue
+			}
+			// A "fix" below the introduced version is a data error; OSV reads
+			// the events in version order, so nothing after lo is fixed.
+			if fixed != "" && semver.CompareStr(fixed, lo) < 0 {
+				fixed = ""
+			}
 		}
-		if semver.CompareStr(version, lo) < 0 {
+		if fixed != "" && semver.CompareStr(version, fixed) >= 0 {
 			continue
 		}
-		if iv.Fixed != "" && semver.CompareStr(version, iv.Fixed) >= 0 {
+		if iv.Below != "" && semver.CompareStr(version, bound(iv.Below)) >= 0 {
+			continue
+		}
+		if last := bound(iv.LastAffected); last != "" && semver.CompareStr(version, last) > 0 {
 			continue
 		}
 		return true
 	}
 	return false
+}
+
+func (a NPMAdvisory) fixes() []string {
+	var out []string
+	for _, iv := range a.Ranges {
+		if iv.Fixed != "" {
+			out = append(out, iv.Fixed)
+		}
+	}
+	return out
 }
 
 func (a NPMAdvisory) firstFixed() string {
@@ -376,7 +540,21 @@ func (a NPMAdvisory) firstFixed() string {
 	return ""
 }
 
+// Compact drops the fields a malware record does not need to be matched and
+// explained (summary, severity, dates, links); toCveMatch rebuilds a generic
+// summary and an osv.dev link. It keeps the daily bundle small.
+func (a *NPMAdvisory) Compact() {
+	a.Summary, a.Severity, a.Published, a.References = "", "", "", nil
+	a.compact = true
+}
+
 func (a NPMAdvisory) toCveMatch() models.CveMatch {
+	if a.Summary == "" && a.Malicious {
+		a.Summary = "Malicious code in " + a.Package
+	}
+	if len(a.References) == 0 {
+		a.References = []string{"https://osv.dev/vulnerability/" + a.ID}
+	}
 	cve := ""
 	if cvePattern.MatchString(a.ID) {
 		cve = a.ID
@@ -423,8 +601,9 @@ func (a NPMAdvisory) toCveMatch() models.CveMatch {
 		Published:     published,
 		FixedVersions: fixed,
 		References:    a.References,
+		Malicious:     a.Malicious,
 		AffectedPackages: []models.AffectedPackage{
-			{Name: a.Package, Ecosystem: "npm", FixedVersion: firstNonEmptyStr(fixed)},
+			{Name: a.Package, Ecosystem: "npm", FixedVersion: firstNonEmptyStr(fixed), FixedVersions: fixed},
 		},
 	}
 }

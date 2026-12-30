@@ -56,6 +56,11 @@ func (f *EPSS) Fetch(ctx context.Context, runID string) ([]intel.NormalizedRecor
 	return records, nil
 }
 
+// ParseEPSS parses an uncompressed EPSS scores CSV (comment lines allowed).
+func ParseEPSS(r io.Reader, runID string) ([]intel.NormalizedRecord, error) {
+	return parseEPSSCSV(r, runID)
+}
+
 func parseEPSSCSV(r io.Reader, runID string) ([]intel.NormalizedRecord, error) {
 	data, err := stripEPSSComments(r)
 	if err != nil {

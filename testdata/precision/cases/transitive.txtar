@@ -1,0 +1,6 @@
+# Called by another dependency
+vulnerable: CVE-2021-23337 template
+called: yes
+deps: calls-lodash@1.0.0>lodash@4.17.20
+-- index.js --
+require('calls-lodash').render('hi')

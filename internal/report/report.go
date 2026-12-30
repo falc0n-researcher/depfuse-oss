@@ -16,10 +16,19 @@ var frameworkPackages = map[string]string{
 	"react": "react", "koa": "koa", "fastify": "fastify",
 }
 
-// Rank sorts findings by tier, confidence, freshness, prod/direct priority.
+// Rank sorts findings by verdict, then tier, confidence, freshness and
+// prod/direct placement, with the advisory id and package as final
+// tie-breakers so output order is deterministic.
 func Rank(findings []models.Finding) {
 	sort.SliceStable(findings, func(i, j int) bool {
 		a, b := findings[i], findings[j]
+		if ra, rb := a.Verdict.Rank(), b.Verdict.Rank(); ra != rb {
+			return ra < rb
+		}
+		// Compromised versions lead the queue, ahead of known-exploited CVEs.
+		if ma, mb := a.Classification.Signals.Malicious, b.Classification.Signals.Malicious; ma != mb {
+			return ma
+		}
 		if a.Classification.Priority != b.Classification.Priority {
 			return a.Classification.Priority < b.Classification.Priority
 		}
@@ -34,7 +43,16 @@ func Rank(findings []models.Finding) {
 		if priorityA != priorityB {
 			return priorityA < priorityB
 		}
-		return a.CveMatch.CVEID < b.CveMatch.CVEID
+		if a.CveMatch.CVEID != b.CveMatch.CVEID {
+			return a.CveMatch.CVEID < b.CveMatch.CVEID
+		}
+		if a.Component.Name != b.Component.Name {
+			return a.Component.Name < b.Component.Name
+		}
+		if a.Component.Version != b.Component.Version {
+			return a.Component.Version < b.Component.Version
+		}
+		return a.Component.InstallPath < b.Component.InstallPath
 	})
 }
 
@@ -87,13 +105,64 @@ func Summarize(findings []models.Finding) models.ScanSummary {
 		switch f.Verdict {
 		case models.VerdictFixNow, models.VerdictPatchNow:
 			s.FixNow++
-		case models.VerdictFixSoon, models.VerdictPatchSoon:
-			s.FixSoon++
-		case models.VerdictOK, models.VerdictWatch:
-			s.OK++
+		case models.VerdictReview, models.VerdictPatchSoon, models.VerdictWatch:
+			s.Review++
+		case models.VerdictSuppressed:
+			s.Suppressed++
 		}
 	}
 	return s
+}
+
+// ComputeFunnel counts the flagged → reachable → weaponized funnel over
+// project-scan findings.
+func ComputeFunnel(findings []models.Finding) *models.Funnel {
+	fn := &models.Funnel{Flagged: len(findings)}
+	for _, f := range findings {
+		status := models.ReachPotentiallyReachable
+		if f.Reachability != nil {
+			status = f.Reachability.Status
+		}
+		malicious := f.Classification.Signals.Malicious
+		if malicious {
+			fn.Compromised++
+			if status == models.ReachNotReached || status == models.ReachNotInProduction {
+				status = models.ReachPotentiallyReachable
+			}
+		} else if f.Reachability.NotLoaded() && f.Verdict != models.VerdictSuppressed {
+			// Weaponized and apparently unloaded: open, so not "not reached".
+			status = models.ReachPotentiallyReachable
+		}
+		switch status {
+		case models.ReachReachable:
+			fn.Reachable++
+		case models.ReachNotReached:
+			fn.NotReached++
+		case models.ReachNotInProduction:
+			fn.DevOnly++
+		default:
+			fn.PotentiallyReachable++
+		}
+		weaponized, _ := verdict.Weaponized(f.Classification.Signals)
+		if weaponized || malicious {
+			fn.Weaponized++
+		}
+		if f.Verdict == models.VerdictReview {
+			if status == models.ReachNotInProduction {
+				fn.DevOnlyReview++
+			}
+			if weaponized && f.Reachability.ConditionNotMet() {
+				fn.ConditionNotMet++
+			}
+		}
+		if f.Verdict == models.VerdictFixNow {
+			fn.FixNow++
+			if status == models.ReachNotInProduction {
+				fn.DevOnlyFixNow++
+			}
+		}
+	}
+	return fn
 }
 
 // RenderCLI prints rich terminal output (legacy writer; use cli/ui.RenderScan for TTY).
@@ -108,8 +177,8 @@ func renderCLILegacy(w ioWriter, result models.ScanResult) {
 		result.Meta.ComponentCount, result.Meta.FindingCount, result.Meta.DurationMS)
 	fmt.Fprintf(w, " Summary: %d weaponized exposure (P0/P1), %d backlog (P3/P4)\n",
 		result.Summary.WeaponizedExposure(), result.Summary.Backlog())
-	fmt.Fprintf(w, " Actions: FIX NOW=%d  FIX SOON=%d  OK=%d\n\n",
-		result.Summary.FixNow, result.Summary.FixSoon, result.Summary.OK)
+	fmt.Fprintf(w, " Verdicts: FIX NOW=%d  REVIEW=%d  SUPPRESSED=%d\n\n",
+		result.Summary.FixNow, result.Summary.Review, result.Summary.Suppressed)
 
 	groups := []struct {
 		title  string
@@ -142,20 +211,42 @@ type ioWriter interface {
 	Write([]byte) (int, error)
 }
 
+// mdText shows s as plain text in Markdown: folder names from the scanned
+// project must not become images, links or table cells.
+func mdText(s string) string {
+	return mdEscaper.Replace(s)
+}
+
+var mdEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", "|", "\\|", "[", "\\[", "]", "\\]", "`", "\\`", "\\", "\\\\")
+
 // RenderMarkdown writes report.md case-file format.
 func RenderMarkdown(path string, result models.ScanResult) error {
 	var b strings.Builder
 	b.WriteString("# Depfuse Report\n\n")
 	b.WriteString(fmt.Sprintf("- **Scanned:** %s\n", result.Meta.Timestamp.Format(time.RFC3339)))
-	b.WriteString(fmt.Sprintf("- **Input:** %s\n", result.Meta.InputPath))
+	b.WriteString(fmt.Sprintf("- **Input:** %s\n", mdText(result.Meta.InputPath)))
 	b.WriteString(fmt.Sprintf("- **Snapshot:** %s (`%s`)\n", result.Meta.SnapshotVersion, result.Meta.SnapshotHash))
 	b.WriteString(fmt.Sprintf("- **Summary:** %d weaponized exposure, %d backlog\n\n", result.Summary.WeaponizedExposure(), result.Summary.Backlog()))
+	if ps := result.Meta.Projects; len(ps) > 0 {
+		b.WriteString("## Projects\n\n| Project | Packages | Fix now | Review | Suppressed |\n|---|---:|---:|---:|---:|\n")
+		for _, p := range ps {
+			if p.Error != "" {
+				b.WriteString(fmt.Sprintf("| %s | not scanned: %s | | | |\n", mdText(p.Label), mdText(p.Error)))
+				continue
+			}
+			b.WriteString(fmt.Sprintf("| %s | %d | %d | %d | %d |\n", mdText(p.Label), p.Components, p.Summary.FixNow, p.Summary.Review, p.Summary.Suppressed))
+		}
+		b.WriteString("\n")
+	}
 
 	for _, f := range result.Findings {
 		if f.Classification.Priority > models.PriorityP2 {
 			continue
 		}
 		b.WriteString(fmt.Sprintf("---\n\n## %s — %s\n\n", f.CveMatch.CVEID, f.Classification.Priority))
+		if f.Project != "" {
+			b.WriteString(fmt.Sprintf("**Project:** %s  \n", mdText(f.Project)))
+		}
 		b.WriteString(fmt.Sprintf("**Package:** `%s@%s`  \n**Verdict:** %s  \n**Exposure:** %s\n\n",
 			f.Component.Name, f.Component.Version, f.Verdict, f.ExposureNote))
 		if f.Remediation != nil {
@@ -201,32 +292,40 @@ func WriteOutputs(outDir string, formats []string, result models.ScanResult) err
 	return WriteOutputsAt(OutputPathsFor(outDir, result, ""), formats, result)
 }
 
-// CIFailures returns findings that should fail CI.
-func CIFailures(findings []models.Finding, failTiers map[models.Priority]bool) []models.Finding {
+// CIFailures returns findings whose verdict is in the --fail-on set.
+func CIFailures(findings []models.Finding, failOn map[models.Verdict]bool) []models.Finding {
 	var out []models.Finding
 	for _, f := range findings {
 		if f.Suppressed {
 			continue
 		}
-		if verdict.ShouldFailCI(f.Component, f.Classification.Priority, failTiers) {
+		if verdict.ShouldFailCI(f, failOn) {
 			out = append(out, f)
 		}
 	}
 	return out
 }
 
+// Annotate writes one GitHub Actions workflow command. Callers use stderr,
+// which the runner reads too, so a report on stdout stays valid JSON.
+func Annotate(w ioWriter, level, title, message string) {
+	esc := strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A")
+	prop := strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A", ":", "%3A", ",", "%2C")
+	fmt.Fprintf(w, "::%s title=%s::%s\n", level, prop.Replace(title), esc.Replace(message))
+}
+
 // EmitGitHubSuppressionWarnings prints workflow warnings for suppressed findings.
 func EmitGitHubSuppressionWarnings(w ioWriter, suppressed []models.Finding) {
 	for _, f := range suppressed {
-		fmt.Fprintf(w, "::warning title=Depfuse suppressed::%s in %s@%s (%s)\n",
-			f.CveMatch.CVEID, f.Component.Name, f.Component.Version, f.SuppressionReason)
+		Annotate(w, "warning", "Depfuse suppressed", fmt.Sprintf("%s in %s@%s (%s)",
+			f.CveMatch.CVEID, f.Component.Name, f.Component.Version, f.SuppressionReason))
 	}
 }
 
 // EmitGitHubAnnotations prints workflow annotations for failures.
 func EmitGitHubAnnotations(w ioWriter, failures []models.Finding) {
 	for _, f := range failures {
-		fmt.Fprintf(w, "::error title=Depfuse %s::%s in prod dependency %s@%s (%s)\n",
-			f.Classification.Priority, f.CveMatch.CVEID, f.Component.Name, f.Component.Version, f.Verdict)
+		Annotate(w, "error", "Depfuse "+f.Classification.Priority.String(), fmt.Sprintf("%s in prod dependency %s@%s (%s)",
+			f.CveMatch.CVEID, f.Component.Name, f.Component.Version, f.Verdict))
 	}
 }

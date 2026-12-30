@@ -12,7 +12,7 @@ import (
 // Assess computes the remediation for a component at `installed`, given the
 // advisory's published fixed versions. The recommended fix is the smallest
 // published version strictly newer than the installed one (the cheapest upgrade
-// that clears the vulnerability); the jump classifies its semver blast radius.
+// that clears the vulnerability; see PreferClean); the jump classifies its semver blast radius.
 func Assess(installed string, fixedVersions []string) models.Remediation {
 	r := models.Remediation{Installed: installed}
 
@@ -50,20 +50,25 @@ func Assess(installed string, fixedVersions []string) models.Remediation {
 	}
 
 	r.FixAvailable = true
-	r.FixVersion = bestStr
-	if !instOK {
-		r.Jump = models.JumpUnknown
-		return r
-	}
+	setFix(&r, bestStr)
+	return r
+}
 
+// setFix sets the recommended version and the size of the jump to it.
+func setFix(r *models.Remediation, version string) {
+	r.FixVersion, r.Jump, r.Breaking = version, models.JumpUnknown, false
+	iv, ok := semver.Parse(r.Installed)
+	fv, fok := semver.Parse(version)
+	if !ok || !fok {
+		return
+	}
 	switch {
-	case best.Major > iv.Major:
+	case fv.Major > iv.Major:
 		r.Jump = models.JumpMajor
 		r.Breaking = true
-	case best.Minor > iv.Minor:
+	case fv.Minor > iv.Minor:
 		r.Jump = models.JumpMinor
 	default:
 		r.Jump = models.JumpPatch
 	}
-	return r
 }

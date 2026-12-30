@@ -1,0 +1,103 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Page.Title}}</title>
+<meta name="description" content="{{.Page.Description}}">
+{{if .Page.NoIndex}}<meta name="robots" content="noindex">{{else}}<link rel="canonical" href="{{.Page.URL}}">{{end}}
+<meta name="theme-color" content="#f6f1e9">
+<meta property="og:site_name" content="Depfuse">
+<meta property="og:type" content="{{.Page.OGType}}">
+<meta property="og:title" content="{{.Page.Heading}}">
+<meta property="og:description" content="{{.Page.Description}}">
+<meta property="og:url" content="{{.Page.URL}}">
+<meta property="og:image" content="{{.Site.BaseURL}}/assets/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Depfuse: a fuse in a dependency graph leading to a shield">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{{.Page.Heading}}">
+<meta name="twitter:description" content="{{.Page.Description}}">
+<meta name="twitter:image" content="{{.Site.BaseURL}}/assets/og.jpg">
+<link rel="icon" href="{{.Base}}assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="{{.Base}}assets/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="{{.Base}}assets/apple-touch-icon.png">
+<link rel="manifest" href="{{.Base}}site.webmanifest">
+<link rel="sitemap" type="application/xml" href="{{.Base}}sitemap.xml">
+<link rel="preconnect" href="https://api.fontshare.com" crossorigin>
+<link rel="preconnect" href="https://cdn.fontshare.com" crossorigin>
+<link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=nippo@200,300,400,500,700&amp;display=swap">
+<link rel="stylesheet" href="{{.Base}}assets/site.css?v={{.Site.CSSHash}}">
+{{if .Page.JSONLD}}<script type="application/ld+json">{{.Page.JSONLD}}</script>{{end}}
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap">
+    <p class="meta"><b>depfuse</b><i>·</i>npm dependency triage<i>·</i>open source</p>
+    <div class="navbox">
+      <a class="brand" href="{{.Base}}" aria-label="Depfuse home"><img src="{{.Base}}assets/favicon.svg" alt="" width="20" height="20">depfuse</a>
+      <nav class="nav" aria-label="Main">
+        <a href="{{.Base}}install/"{{if eq .Page.Nav "docs"}} aria-current="page"{{end}}>Docs</a>
+        <a href="{{.Base}}advisories/"{{if eq .Page.Nav "advisories"}} aria-current="page"{{end}}>Advisories</a>
+        <a href="{{.Site.Repo}}" rel="noopener">GitHub<span class="gh-text"> ↗</span></a>
+      </nav>
+    </div>
+  </div>
+</header>
+<main id="main">
+{{template "main" .}}
+</main>
+<footer class="foot">
+  <div class="wrap">
+    <nav aria-label="Footer">
+      <a href="{{.Base}}install/">Install</a>
+      <a href="{{.Base}}usage/">Usage</a>
+      <a href="{{.Base}}how-it-works/">How it works</a>
+      <a href="{{.Base}}limitations/">Limitations</a>
+      <a href="{{.Base}}advisories/">Advisories</a>
+      <a href="{{.Site.Repo}}" rel="noopener">GitHub</a>
+    </nav>
+    <span class="meta">MIT<i>·</i>no tracking<i>·</i>symbols {{.Site.SymbolsVersion}}</span>
+  </div>
+</footer>
+<script>
+document.querySelectorAll('pre').forEach(function (pre) {
+  if (!navigator.clipboard || pre.classList.contains('funnel') || pre.classList.contains('term')) return;
+  var text = pre.innerText;
+  var b = document.createElement('button');
+  b.className = 'copy'; b.type = 'button'; b.textContent = 'Copy';
+  b.addEventListener('click', function () {
+    navigator.clipboard.writeText(text).then(function () {
+      b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1500);
+    });
+  });
+  pre.appendChild(b);
+});
+</script>
+</body>
+</html>
+{{end}}
+
+{{define "docnav"}}
+<aside class="side" aria-label="Documentation">
+  <p>Docs</p>
+  <ul>
+  {{range .Site.Docs}}<li><a href="{{$.Base}}{{.Path}}"{{if eq .Path $.Page.Path}} aria-current="page"{{end}}>{{.Heading}}</a></li>{{end}}
+  </ul>
+  <p class="wide">Reference</p>
+  <ul class="wide">
+    <li><a href="{{.Base}}advisories/">Advisory coverage</a></li>
+    <li><a href="{{.Site.Repo}}/blob/main/samples/scan.html" rel="noopener">Sample report</a></li>
+  </ul>
+</aside>
+{{end}}
+
+{{define "pager"}}
+<nav class="pager" aria-label="Docs pages">
+  {{with .Page.Prev}}<a href="{{$.Base}}{{.Path}}"><small>← Previous</small>{{.Heading}}</a>{{else}}<span></span>{{end}}
+  {{with .Page.Next}}<a class="next" href="{{$.Base}}{{.Path}}"><small>Next →</small>{{.Heading}}</a>{{end}}
+</nav>
+{{end}}

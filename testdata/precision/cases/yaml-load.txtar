@@ -1,0 +1,7 @@
+# ES import, load
+vulnerable: CVE-2026-84375 load
+called: yes
+deps: js-yaml@4.1.0
+-- index.mjs --
+import yaml from 'js-yaml'
+yaml.load('a: 1')

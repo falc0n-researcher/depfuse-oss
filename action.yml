@@ -5,9 +5,12 @@
 #
 #   - uses: falc0n-researcher/depfuse-oss@v1
 #     with:
-#       fail-on: P0,P1
-#     env:
-#       DEPFUSE_VULNCHECK_TOKEN: ${{ secrets.VULNCHECK_TOKEN }}
+#       fail-on: fix-now
+#       version: v1.0.0   # pin a release; default: latest
+#
+# Installs a release binary after checking it against the release's
+# checksums.txt (and its Sigstore signature when cosign is on the runner).
+# Linux and macOS runners. Scans use the daily intel bundle and match locally.
 #
 name: "Depfuse — Exploit-Evidence Dependency Scan"
 description: "Scan npm dependencies for weaponized exposure with cited exploit evidence"
@@ -21,15 +24,19 @@ inputs:
     required: false
     default: "."
   fail-on:
-    description: "Priority tiers that fail the job (default: P0,P1)"
+    description: "Verdicts that fail the job: fix-now, review, suppressed, or none (default: fix-now)"
     required: false
-    default: "P0,P1"
+    default: "fix-now"
   format:
-    description: "Additional output format: json, sarif, html (default: sarif)"
+    description: "Additional output format: json, sarif, openvex, html (default: sarif)"
     required: false
     default: "sarif"
+  version:
+    description: "Depfuse release to install, e.g. v1.0.0; 'latest'; or 'source' to build this action's commit with Go"
+    required: false
+    default: "latest"
   go-version:
-    description: "Go version to install depfuse with"
+    description: "Go version, only used when version is 'source'"
     required: false
     default: "1.25.x"
 
@@ -45,6 +52,7 @@ runs:
   using: "composite"
   steps:
     - name: Set up Go
+      if: inputs.version == 'source'
       uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
       with:
         go-version: ${{ inputs.go-version }}
@@ -52,26 +60,40 @@ runs:
 
     - name: Install Depfuse
       shell: bash
-      run: go install github.com/falc0n-researcher/depfuse-oss/cmd/depfuse@latest
-
-    - name: Collect intelligence
-      shell: bash
-      run: depfuse collect --quiet
+      env:
+        VERSION: ${{ inputs.version }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        BIN_DIR="$RUNNER_TEMP/depfuse-bin"
+        mkdir -p "$BIN_DIR"
+        if [ "$VERSION" = "source" ]; then
+          (cd "$ACTION_PATH" && go build -trimpath -o "$BIN_DIR/depfuse" ./cmd/depfuse)
+        else
+          if [ "$VERSION" != "latest" ]; then export DEPFUSE_VERSION="$VERSION"; fi
+          INSTALL_DIR="$BIN_DIR" sh "$ACTION_PATH/scripts/install.sh"
+        fi
+        echo "$BIN_DIR" >> "$GITHUB_PATH"
+        "$BIN_DIR/depfuse" --version
 
     - name: Run scan
       id: scan
       shell: bash
+      env:
+        SCAN_PATH: ${{ inputs.path }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        FORMAT: ${{ inputs.format }}
       run: |
         set +e
         SARIF_DIR=$(mktemp -d)
-        depfuse scan "${{ inputs.path }}" \
+        depfuse scan "$SCAN_PATH" \
           --ci \
-          --fail-on "${{ inputs.fail-on }}" \
-          --format "${{ inputs.format }}" \
+          --fail-on "$FAIL_ON" \
+          --format "$FORMAT" \
           --out-dir "$SARIF_DIR"
         CODE=$?
         echo "exit-code=$CODE" >> "$GITHUB_OUTPUT"
-        if [ "${{ inputs.format }}" = "sarif" ]; then
+        if [ "$FORMAT" = "sarif" ]; then
           SARIF_FILE=$(find "$SARIF_DIR" -name '*.sarif' -o -name '*.json' | head -1)
           echo "sarif-path=$SARIF_FILE" >> "$GITHUB_OUTPUT"
         fi

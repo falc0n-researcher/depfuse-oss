@@ -48,11 +48,20 @@ const pypiAdvisory = `{
   "affected": [{"package":{"ecosystem":"PyPI","name":"flask"},"ranges":[]}]
 }`
 
-// OSV malicious-package advisory — must be excluded from the triage index
+// OSV malicious-package advisory: kept and flagged as a compromised version
 const malwareAdvisory = `{
   "id": "MAL-2024-1234",
   "summary": "Malicious package",
   "affected": [{"package":{"ecosystem":"npm","name":"evil-typosquat"},"versions":["1.0.0"]}]
+}`
+
+// GitHub advisory filed as embedded malicious code (CWE-506), no MAL- alias,
+// as for coa, rc, ua-parser-js and event-stream.
+const cweMalwareAdvisory = `{
+  "id": "GHSA-73qr-pfmq-6rp8",
+  "summary": "Embedded malware in coa",
+  "affected": [{"package":{"ecosystem":"npm","name":"coa"},"versions":["2.0.3","2.0.4","2.1.1","2.1.3","3.0.1","3.1.3"]}],
+  "database_specific": {"cwe_ids": ["CWE-506"]}
 }`
 
 func buildZip(t *testing.T, entries map[string]string) []byte {
@@ -86,8 +95,8 @@ func TestParseAndMatchOSVNPM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(advs) != 2 { // pypi (non-npm) and MAL- (malware) excluded
-		t.Fatalf("got %d npm advisories, want 2", len(advs))
+	if len(advs) != 3 { // pypi (non-npm) excluded
+		t.Fatalf("got %d npm advisories, want 3", len(advs))
 	}
 
 	store := newTestStore(t)
@@ -95,16 +104,20 @@ func TestParseAndMatchOSVNPM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 2 {
-		t.Fatalf("upserted %d, want 2", n)
+	if n != 3 {
+		t.Fatalf("upserted %d, want 3", n)
 	}
 	if !store.HasOSVNPM() {
 		t.Fatal("HasOSVNPM=false after import")
 	}
 
-	// malware package must not be matchable (MAL- excluded at parse time)
-	if mm, _ := store.MatchNPM("evil-typosquat", "1.0.0"); len(mm) != 0 {
-		t.Errorf("malware package matched %d, want 0", len(mm))
+	// malware package matches and is flagged as compromised
+	mm, _ := store.MatchNPM("evil-typosquat", "1.0.0")
+	if len(mm) != 1 || !mm[0].Malicious || !mm[0].IsMalicious() {
+		t.Errorf("malware package: got %+v, want one malicious match", mm)
+	}
+	if mm, _ := store.MatchNPM("lodash", "4.17.20"); len(mm) != 1 || mm[0].Malicious {
+		t.Errorf("lodash must not be flagged malicious: %+v", mm)
 	}
 
 	// vulnerable version matches
@@ -162,5 +175,81 @@ func TestHasOSVCacheIsIndependentOfNPMIndex(t *testing.T) {
 	}
 	if !store.HasOSVCache() {
 		t.Error("after osv_cache write: HasOSVCache=false, want true")
+	}
+}
+
+// vitestAdvisory mirrors GHSA-9crc-q9x8-hgqq: one affected entry per release
+// line, the last bounded by last_affected rather than a fix. Keeping only the
+// last entry, or reading last_affected as open-ended, matched every vitest
+// release ever published.
+const vitestAdvisory = `{
+  "id": "GHSA-9crc-q9x8-hgqq",
+  "aliases": ["CVE-2025-24964"],
+  "summary": "Vitest RCE when the API server is listening",
+  "affected": [
+    {"package": {"ecosystem": "npm", "name": "vitest"}, "ranges": [{"type": "SEMVER", "events": [{"introduced": "1.0.0"}, {"fixed": "1.6.1"}]}]},
+    {"package": {"ecosystem": "npm", "name": "vitest"}, "ranges": [{"type": "SEMVER", "events": [{"introduced": "2.0.0"}, {"fixed": "2.1.9"}]}]},
+    {"package": {"ecosystem": "npm", "name": "vitest"}, "ranges": [{"type": "SEMVER", "events": [{"introduced": "3.0.0"}, {"fixed": "3.0.5"}]}]},
+    {"package": {"ecosystem": "npm", "name": "vitest"}, "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"last_affected": "0.0.125"}]}]}
+  ]
+}`
+
+func TestOSVNPMMergesEntriesAndHonorsLastAffected(t *testing.T) {
+	advs, err := ParseOSVNPMZip(buildZip(t, map[string]string{"GHSA-9crc-q9x8-hgqq.json": vitestAdvisory}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(advs) != 1 || len(advs[0].Ranges) != 4 {
+		t.Fatalf("got %d records, ranges %+v; want 1 record with 4 ranges", len(advs), advs)
+	}
+	store := newTestStore(t)
+	if _, err := store.UpsertOSVNPMAdvisories(advs); err != nil {
+		t.Fatal(err)
+	}
+	for version, want := range map[string]bool{
+		"0.0.100": true, "0.0.125": true, "0.0.126": false,
+		"1.6.0": true, "1.6.1": false, "2.1.8": true, "2.1.9": false,
+		"3.0.4": true, "3.0.5": false, "4.1.8": false,
+	} {
+		m, _ := store.MatchNPM("vitest", version)
+		if got := len(m) == 1; got != want {
+			t.Errorf("vitest %s affected = %v, want %v", version, got, want)
+		}
+	}
+}
+
+// The per-version match cache is consulted before the index, so rebuilding
+// the index must clear it: otherwise answers from the old index survive.
+func TestResetOSVNPMClearsMatchCache(t *testing.T) {
+	store := newTestStore(t)
+	if err := store.PutOSVCache("npm", "vitest", "4.1.8", []models.CveMatch{{CVEID: "CVE-2025-24964"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := store.GetOSVMatches("npm", "vitest", "4.1.8"); !ok {
+		t.Fatal("cache entry not stored")
+	}
+	if err := store.ResetOSVNPM(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := store.GetOSVMatches("npm", "vitest", "4.1.8"); ok {
+		t.Fatal("stale cache entry survived the index rebuild")
+	}
+}
+
+func TestCWE506AdvisoryIsMalicious(t *testing.T) {
+	advs, err := ParseOSVNPMZip(buildZip(t, map[string]string{"GHSA-73qr-pfmq-6rp8.json": cweMalwareAdvisory}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := newTestStore(t)
+	if _, err := store.UpsertOSVNPMAdvisories(advs); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := store.MatchNPM("coa", "2.0.3")
+	if len(m) != 1 || !m[0].Malicious {
+		t.Fatalf("coa 2.0.3: got %+v, want one malicious match", m)
+	}
+	if m, _ := store.MatchNPM("coa", "2.0.2"); len(m) != 0 {
+		t.Errorf("coa 2.0.2 (clean) matched %d, want 0", len(m))
 	}
 }

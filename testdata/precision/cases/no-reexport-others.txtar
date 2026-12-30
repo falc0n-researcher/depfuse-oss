@@ -1,0 +1,9 @@
+# App module re-exports another function
+vulnerable: CVE-2021-23337 template
+called: no
+deps: lodash@4.17.20
+-- index.mjs --
+import { chunk } from './util.mjs'
+chunk([1], 1)
+-- util.mjs --
+export { chunk } from 'lodash'

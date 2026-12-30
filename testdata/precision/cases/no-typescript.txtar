@@ -1,0 +1,8 @@
+# TypeScript, other function
+vulnerable: CVE-2021-23337 template
+called: no
+deps: lodash@4.17.20
+-- index.ts --
+import { chunk } from 'lodash'
+const size: number = 1
+chunk([1], size)

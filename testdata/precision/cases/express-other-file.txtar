@@ -1,0 +1,9 @@
+# Handler in a file that never imports express
+vulnerable: CVE-2024-43796 redirect
+called: yes
+deps: express@4.19.2
+-- index.js --
+const app = require('express')()
+app.get('/', require('./handler'))
+-- handler.js --
+module.exports = (request, reply) => reply.redirect(request.query.next)

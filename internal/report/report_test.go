@@ -29,9 +29,8 @@ func TestRenderMarkdownHTML(t *testing.T) {
 	require.FileExists(t, filepath.Join(dir, "report.md"))
 	require.FileExists(t, filepath.Join(dir, "report.html"))
 	content, _ := os.ReadFile(filepath.Join(dir, "report.html"))
-	require.Contains(t, string(content), "Security Dashboard")
-	require.Contains(t, string(content), "class=\"dash\"")
-	require.Contains(t, string(content), "findings-table")
+	require.Contains(t, string(content), "depfuse triage")
+	require.Contains(t, string(content), `<span class="pill pill-hot">FIX NOW</span> 1 finding`)
 }
 
 func TestRankAndSummarize(t *testing.T) {
@@ -47,12 +46,13 @@ func TestRankAndSummarize(t *testing.T) {
 
 func TestSummarizeBacklogExcludesT2(t *testing.T) {
 	findings := []models.Finding{
-		{Classification: models.Classification{Priority: models.PriorityP2}, Verdict: models.VerdictFixSoon},
-		{Classification: models.Classification{Priority: models.PriorityP3}, Verdict: models.VerdictOK},
-		{Classification: models.Classification{Priority: models.PriorityP4}, Verdict: models.VerdictOK},
+		{Classification: models.Classification{Priority: models.PriorityP2}, Verdict: models.VerdictReview},
+		{Classification: models.Classification{Priority: models.PriorityP3}, Verdict: models.VerdictReview},
+		{Classification: models.Classification{Priority: models.PriorityP4}, Verdict: models.VerdictSuppressed},
 	}
 	s := report.Summarize(findings)
 	require.Equal(t, 0, s.WeaponizedExposure())
-	require.Equal(t, 1, s.FixSoon)
+	require.Equal(t, 2, s.Review)
+	require.Equal(t, 1, s.Suppressed)
 	require.Equal(t, 2, s.Backlog())
 }

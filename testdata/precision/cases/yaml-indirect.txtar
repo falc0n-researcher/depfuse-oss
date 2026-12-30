@@ -1,0 +1,8 @@
+# Function kept in a table
+vulnerable: CVE-2026-84375 load
+called: yes
+deps: js-yaml@4.1.0
+-- index.js --
+const yaml = require('js-yaml')
+const parsers = { yml: yaml.load, json: JSON.parse }
+parsers['yml']('a: 1')

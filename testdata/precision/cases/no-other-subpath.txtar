@@ -1,0 +1,7 @@
+# Only another subpath
+vulnerable: CVE-2021-23337 template
+called: no
+deps: lodash@4.17.20
+-- index.js --
+const chunk = require('lodash/chunk')
+chunk([1, 2], 1)

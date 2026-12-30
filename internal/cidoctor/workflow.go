@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/falc0n-researcher/depfuse-oss/internal/safefile"
 )
 
 // Severity ranks a workflow finding for CLI/exit-code purposes.
@@ -77,7 +79,7 @@ func LintDir(root string) ([]Finding, error) {
 			continue
 		}
 		path := filepath.Join(dir, name)
-		data, err := os.ReadFile(path)
+		data, err := safefile.Read(path, safefile.MaxConfig)
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", path, err)
 		}

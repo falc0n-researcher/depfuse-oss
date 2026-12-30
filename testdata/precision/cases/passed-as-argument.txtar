@@ -1,0 +1,7 @@
+# Package object handed to a function
+vulnerable: CVE-2021-23337 template
+called: yes
+deps: lodash@4.17.20
+-- index.js --
+function render(lib) { return lib.template('hi') }
+render(require('lodash'))

@@ -6,11 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/falc0n-researcher/depfuse-oss/internal/safefile"
 )
 
 // DiscoverWorkspaces reads workspace globs from a package.json (npm/yarn/pnpm).
 func DiscoverWorkspaces(manifestPath string) ([]string, error) {
-	data, err := os.ReadFile(manifestPath)
+	data, err := safefile.Read(manifestPath, safefile.MaxConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -44,6 +46,7 @@ func ExpandWorkspaceGlobs(root string, patterns []string) ([]string, error) {
 	}
 	seen := map[string]bool{}
 	var manifests []string
+	top := repoTop(root)
 
 	for _, pattern := range patterns {
 		pattern = strings.TrimSpace(pattern)
@@ -60,7 +63,7 @@ func ExpandWorkspaceGlobs(root string, patterns []string) ([]string, error) {
 			if seen[m] {
 				continue
 			}
-			if skipWorkspaceManifest(m) {
+			if skipWorkspaceManifest(m) || !within(top, m) {
 				continue
 			}
 			seen[m] = true
@@ -68,6 +71,33 @@ func ExpandWorkspaceGlobs(root string, patterns []string) ([]string, error) {
 		}
 	}
 	return manifests, nil
+}
+
+// repoTop is the git repository around root, or root itself outside of one. A
+// workspace pattern may leave root (pnpm allows it) but not the repository:
+// "../../*" would put the user's other projects in the report.
+func repoTop(root string) string {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return root
+	}
+	for dir := abs; ; dir = filepath.Dir(dir) {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return dir
+		}
+		if dir == filepath.Dir(dir) {
+			return abs
+		}
+	}
+}
+
+func within(top, path string) bool {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(top, abs)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func skipWorkspaceManifest(path string) bool {

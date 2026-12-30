@@ -1,0 +1,6 @@
+# Names in an array, required in a loop
+vulnerable: CVE-2021-23337 template
+called: yes
+deps: lodash@4.17.20
+-- index.js --
+for (const name of ['lodash']) require(name).template('hi')

@@ -1,0 +1,28 @@
+{{define "main"}}
+<div class="wrap prose" style="max-width:56rem">
+{{with .A}}
+<nav class="crumbs" aria-label="Breadcrumb"><a href="{{$.Base}}advisories/">Advisories</a> / <a href="{{$.Base}}advisories/?q={{.Package}}">{{.Package}}</a> / {{.ID}}</nav>
+<h1 style="font-size:clamp(1.6rem,3.2vw,2.2rem)">{{.Title}}</h1>
+<p class="ids">{{.Package}} · {{.ID}}{{range .Aliases}} · {{.}}{{end}}</p>
+
+<section class="box">
+  <h2>What reaches the vulnerable code</h2>
+  <p>Depfuse treats this advisory as reached when your own code (not another dependency) uses any of these entry points of <code>{{.Package}}</code>:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Kind</th><th>Entry point</th></tr></thead>
+    <tbody>{{range .Triggers}}<tr><td>{{.Kind}}</td><td><code>{{.Value}}</code></td></tr>{{end}}</tbody>
+  </table></div>
+  <p class="small">Calls inside other dependencies are not analyzed. If another installed package depends on <code>{{.Package}}</code>, the finding stays potentially reachable instead of being suppressed.</p>
+  {{if .Globals}}<p class="small">Browser globals also count: {{range $i, $g := .Globals}}{{if $i}}, {{end}}<code>{{$g}}</code>{{end}}.</p>{{end}}
+  {{if .SafeCallers}}<p class="small">The advisory says these dependents are not affected: {{join .SafeCallers ", "}}.</p>{{end}}
+  {{if .Note}}<p class="note"><b>Curator’s note.</b> {{.Note}}</p>{{end}}
+</section>
+
+<section class="box">
+  <h2>Sources</h2>
+  <ul class="links">{{range .Links}}<li><a href="{{.URL}}" rel="noopener">{{.Label}}</a></li>{{end}}</ul>
+  <p class="small">Check your own project with <code>depfuse scan .</code>: reachability is decided per project, not per package.</p>
+</section>
+{{end}}
+</div>
+{{end}}

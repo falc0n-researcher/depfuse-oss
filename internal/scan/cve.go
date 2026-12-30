@@ -9,6 +9,7 @@ import (
 	"github.com/falc0n-researcher/depfuse-oss/internal/brief"
 	"github.com/falc0n-researcher/depfuse-oss/internal/classify"
 	"github.com/falc0n-researcher/depfuse-oss/internal/cli/ui"
+	"github.com/falc0n-researcher/depfuse-oss/internal/clock"
 	"github.com/falc0n-researcher/depfuse-oss/internal/intel"
 	"github.com/falc0n-researcher/depfuse-oss/internal/report"
 	"github.com/falc0n-researcher/depfuse-oss/internal/resolve"
@@ -71,12 +72,12 @@ func (r *Runner) RunCVE(ctx context.Context, cveID string, opts Options) (models
 	result := models.ScanResult{
 		SchemaVersion: models.CurrentSchemaVersion,
 		Meta: models.ScanMeta{
-			Timestamp:       time.Now().UTC(),
+			Timestamp:       clock.Now(),
 			SnapshotVersion: store.Version(),
 			SnapshotHash:    hash,
 			InputPath:       cveID,
 			InputHash:       inputHash(cveID),
-			DurationMS:      time.Since(start).Milliseconds(),
+			DurationMS:      clock.SinceMS(start),
 			ComponentCount:  len(components),
 			FindingCount:    len(findings),
 			InputMode:       models.InputModeCVE,
@@ -149,8 +150,8 @@ func fixedVersionForPackage(pkg models.AffectedPackage, cm models.CveMatch) stri
 	if pkg.FixedVersion != "" {
 		return pkg.FixedVersion
 	}
-	if len(cm.FixedVersions) > 0 {
-		return cm.FixedVersions[0]
+	if fixes := cm.FixedVersionsFor(pkg.Name); len(fixes) > 0 {
+		return fixes[0]
 	}
 	return ""
 }
@@ -185,9 +186,7 @@ func buildCVEFindings(cm models.CveMatch, class models.Classification, opts Opti
 	findings := make([]models.Finding, 0, len(pkgs))
 	for _, pkg := range pkgs {
 		cmPkg := cm
-		if pkg.FixedVersion != "" {
-			cmPkg.FixedVersions = []string{pkg.FixedVersion}
-		}
+		cmPkg.FixedVersions = cm.FixedVersionsFor(pkg.Name)
 		version := "n/a"
 		if pkg.FixedVersion != "" {
 			version = "< " + pkg.FixedVersion
@@ -204,14 +203,14 @@ func buildCVEFindings(cm models.CveMatch, class models.Classification, opts Opti
 }
 
 func buildCVEFinding(comp models.Component, cm models.CveMatch, class models.Classification, opts Options) models.Finding {
-	v, reason := verdict.ComputeAdvisory(class.Priority, class.Band)
+	v, reason := verdict.ComputeAdvisory(class)
 	return models.Finding{
 		Component:      comp,
 		CveMatch:       cm,
 		Classification: class,
 		Verdict:        v,
 		VerdictReason:  reason,
-		Briefing:       brief.Render(comp, cm, class, v, reason),
+		Briefing:       brief.Render(comp, cm, class, v, reason, nil),
 		ExposureNote:   "Advisory-only lookup (not tied to an installed dependency version)",
 	}
 }

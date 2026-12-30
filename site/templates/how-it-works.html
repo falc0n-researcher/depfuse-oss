@@ -1,0 +1,70 @@
+{{define "main"}}
+<div class="wrap doc">
+{{template "docnav" .}}
+<article class="prose">
+<h1>How it works</h1>
+<p class="lead">Five deterministic steps from lockfile to verdict. No language model and no CVSS weighting: the same input and snapshot always give the same answer.</p>
+
+<h2 id="pipeline">Pipeline<a class="anchor" href="#pipeline" aria-label="Link to this section">#</a></h2>
+<ol>
+  <li><strong>Resolve.</strong> Read exact versions, scope and dependency paths from the lockfile.</li>
+  <li><strong>Match.</strong> Match each version against OSV advisories, from the local index or the OSV API.</li>
+  <li><strong>Reach.</strong> Parse your JavaScript and TypeScript and look for calls to each advisory's vulnerable functions.</li>
+  <li><strong>Classify.</strong> Rank public exploit evidence from P0 to P4.</li>
+  <li><strong>Decide.</strong> Combine reachability and evidence into a verdict, with receipts.</li>
+</ol>
+
+<h2 id="reachability">Reachability<a class="anchor" href="#reachability" aria-label="Link to this section">#</a></h2>
+<p>Each curated advisory lists the package entry points that lead to the vulnerable code: an export, a method, a deep import, a project file such as Next.js middleware, or a command run from an npm script. Depfuse parses app code with a vendored copy of esbuild's parser and records every call site it finds.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>Result</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td>Reachable</td><td>App code uses a vulnerable entry point; the call path is shown</td></tr>
+    <tr><td>Not ruled out</td><td>No curated data, a copy loaded by another package, dynamic access, or an unparsed file. Treated as reachable</td></tr>
+    <tr><td>Not reached</td><td>Fully parsed, curated, and no use found anywhere</td></tr>
+  </tbody>
+</table></div>
+<div class="callout"><p>This is tier 2: it reads your code, not your dependencies' code, and it does not follow data flow. Any doubt keeps a finding open, because a wrong “not reached” is the expensive mistake.</p></div>
+<p>The curated data is open: <a href="{{.Base}}advisories/">search or download it</a>.</p>
+
+<h2 id="evidence">Exploit evidence<a class="anchor" href="#evidence" aria-label="Link to this section">#</a></h2>
+<div class="table-wrap"><table>
+  <thead><tr><th>Tier</th><th>Signal</th><th>Receipt</th></tr></thead>
+  <tbody>
+    <tr><td><strong>P0</strong> exploited</td><td>VulnCheck KEV</td><td><code>[KEV]</code></td></tr>
+    <tr><td><strong>P1</strong> weaponized</td><td>Nuclei template, Metasploit module, verified PoC</td><td><code>[Nuc]</code> <code>[MSF]</code> <code>[PoC]</code></td></tr>
+    <tr><td><strong>P2</strong> exploit available</td><td>Exploit-DB entry, unverified PoC</td><td><code>[EDB]</code> <code>[PoC]</code></td></tr>
+    <tr><td><strong>P3</strong> watch</td><td>EPSS ≥ 0.05, no exploit</td><td><code>[EPSS]</code></td></tr>
+    <tr><td><strong>P4</strong> hygiene</td><td>Advisory only</td><td></td></tr>
+  </tbody>
+</table></div>
+<p class="small">An unverified PoC never exceeds P2. A GitHub PoC counts as verified only with two corroborating signals, and forks never do. Depfuse stores feed metadata only; it never downloads or runs exploit code.</p>
+
+<h2 id="verdicts">Verdicts<a class="anchor" href="#verdicts" aria-label="Link to this section">#</a></h2>
+<p>A finding is <strong>weaponized</strong> at P0–P2 or with EPSS ≥ 0.10.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>Reachability</th><th>Weaponized</th><th>Not weaponized</th></tr></thead>
+  <tbody>
+    <tr><td>Reachable or not ruled out</td><td><span class="v v-fix">FIX NOW</span></td><td><span class="v v-review">REVIEW</span></td></tr>
+    <tr><td>Not reached</td><td><span class="v v-supp">SUPPRESSED</span></td><td><span class="v v-supp">SUPPRESSED</span></td></tr>
+  </tbody>
+</table></div>
+<p>One exception: when an advisory says only projects meeting a condition are affected, and yours clearly does not meet it, a weaponized finding is <span class="v v-review">REVIEW</span>. Today this covers Vite dev-server flaws that need <code>--host</code> or <code>server.host</code>.</p>
+<p>Suppressed findings are exported to OpenVEX as <code>not_affected</code> with <code>vulnerable_code_not_in_execute_path</code>. The thresholds are recorded in every scan as <code>meta.verdictPolicy</code>.</p>
+
+<h2 id="sources">Sources<a class="anchor" href="#sources" aria-label="Link to this section">#</a></h2>
+<div class="table-wrap"><table>
+  <thead><tr><th>Feed</th><th>Used for</th></tr></thead>
+  <tbody>
+    <tr><td><a href="https://osv.dev/" rel="noopener">OSV</a> npm export</td><td>Advisory matching</td></tr>
+    <tr><td><a href="https://vulncheck.com/kev" rel="noopener">VulnCheck KEV</a></td><td>P0</td></tr>
+    <tr><td><a href="https://github.com/projectdiscovery/nuclei-templates" rel="noopener">Nuclei templates</a>, Metasploit modules</td><td>P1</td></tr>
+    <tr><td>Exploit-DB, GitHub PoC metadata</td><td>P1–P2</td></tr>
+    <tr><td><a href="https://www.first.org/epss/" rel="noopener">FIRST EPSS</a></td><td>P3 and the weaponized threshold</td></tr>
+  </tbody>
+</table></div>
+<p class="small">VulnCheck XDB entries are cited but do not change the tier.</p>
+{{template "pager" .}}
+</article>
+</div>
+{{end}}

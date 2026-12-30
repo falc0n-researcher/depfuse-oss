@@ -12,6 +12,8 @@ Golden npm projects used by resolution and integration tests.
 | `monorepo-npm/` | npm workspaces + shared lockfile |
 | `monorepo-yarn/` | Yarn workspaces |
 | `monorepo-pnpm/` | pnpm workspaces |
+| `compromised-23/` | 23 pinned versions (20 compromised, 3 ordinary CVEs) with their real OSV records: the compromised-version regression test |
+| `precision/` | 75 small apps labelled by running them: does depfuse hide a vulnerability the app really reaches? |
 
 ## Intelligence database
 

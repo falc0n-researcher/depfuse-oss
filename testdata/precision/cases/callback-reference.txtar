@@ -1,0 +1,7 @@
+# Function passed as a callback
+vulnerable: CVE-2021-23337 template
+called: yes
+deps: lodash@4.17.20
+-- index.js --
+const _ = require('lodash')
+;['hi'].map(_.template)

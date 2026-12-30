@@ -25,9 +25,10 @@ type Collector struct {
 }
 
 var feedTimeouts = map[string]time.Duration{
+	"CISA_KEV":   2 * time.Minute,
 	"KEV":        10 * time.Minute,
 	"METASPLOIT": 3 * time.Minute,
-	"EXPLOITDB":  5 * time.Minute,
+	"EXPLOITDB":  15 * time.Minute,
 	"NUCLEI":     15 * time.Minute,
 	"POC_GITHUB": 10 * time.Minute,
 	"EPSS":       15 * time.Minute,

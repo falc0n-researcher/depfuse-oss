@@ -1,0 +1,6 @@
+# Installed under an npm alias
+vulnerable: CVE-2021-23337 template
+called: yes
+deps: old-lodash=lodash@4.17.20
+-- index.js --
+require('old-lodash').template('hi')

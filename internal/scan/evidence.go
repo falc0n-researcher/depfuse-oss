@@ -42,7 +42,7 @@ func (r *Runner) RunCVETimeline(ctx context.Context, cveID string, opts Options)
 	}
 
 	if !opts.NoHistory {
-		v, _ := verdict.ComputeAdvisory(class.Priority, class.Band)
+		v, _ := verdict.ComputeAdvisory(class)
 		snap := models.HistorySnapshot{
 			Key: inputKey + ":" + cveID, CVEID: cveID,
 			Package: "advisory-lookup@n/a", Level: class.Priority,

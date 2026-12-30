@@ -1,0 +1,7 @@
+# Only other names imported
+vulnerable: CVE-2021-23337 template
+called: no
+deps: lodash@4.17.20
+-- index.mjs --
+import { chunk } from 'lodash'
+chunk([1, 2], 1)

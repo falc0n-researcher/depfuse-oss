@@ -74,13 +74,8 @@ depfuse-repos/
 /reports/
 /tmp/
 
-# ── Documentation (Jekyll / Just the Docs) ───────────────────────────────────
-docs/_site/
-docs/.jekyll-cache/
-docs/.sass-cache/
-docs/vendor/
-/site/
-.venv-docs/
+# ── Website build output (make site) ─────────────────────────────────────────
+/site/_site/
 
 # ── Release tooling ───────────────────────────────────────────────────────────
 .goreleaser.yaml.bak

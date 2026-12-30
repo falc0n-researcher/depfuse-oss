@@ -5,6 +5,7 @@
   "type": "object",
   "required": ["component", "cve", "classification", "verdict"],
   "properties": {
+    "project": { "type": "string", "description": "In a multi-project scan, the label of the project the finding belongs to" },
     "component": {
       "type": "object",
       "required": ["name", "version", "purl", "scope", "direct"],
@@ -12,6 +13,7 @@
         "name": { "type": "string" },
         "version": { "type": "string" },
         "purl": { "type": "string" },
+        "importNames": { "type": "array", "items": { "type": "string" }, "description": "Names the package is installed under when npm aliases make them differ from name" },
         "scope": { "enum": ["prod", "dev"] },
         "direct": { "type": "boolean" },
         "path": {
@@ -54,11 +56,78 @@
         "confidenceBand": { "enum": ["High", "Medium", "Low"] }
       }
     },
-    "verdict": { "enum": ["FIX NOW", "FIX SOON", "OK", "PATCH NOW", "PATCH SOON", "WATCH"] },
+    "remediation": {
+      "type": "object",
+      "properties": {
+        "installed": { "type": "string" },
+        "fixVersion": { "type": "string", "description": "Recommended version: the smallest one that clears this advisory and has no known advisories, when one exists" },
+        "minimalFixVersion": { "type": "string", "description": "Smallest version that clears this advisory, when fixVersion is higher because this one has other advisories" },
+        "fixAdvisories": { "type": "integer", "minimum": 0, "description": "Known advisories that affect fixVersion; absent when not checked" },
+        "jump": { "type": "string", "enum": ["patch", "minor", "major", "unknown"] },
+        "breaking": { "type": "boolean" },
+        "fixAvailable": { "type": "boolean" },
+        "compromised": { "type": "boolean" },
+        "sabotage": { "type": "boolean" }
+      }
+    },
+    "verdict": {
+      "enum": ["FIX NOW", "REVIEW", "SUPPRESSED", "PATCH NOW", "PATCH SOON", "WATCH"],
+      "description": "Project scans: FIX NOW = not proven unreached AND weaponized; REVIEW = not proven unreached, no weaponization signal; SUPPRESSED = tier-2 analysis found no call path (OpenVEX not_affected / vulnerable_code_not_in_execute_path). PATCH NOW / PATCH SOON / WATCH are used only by `depfuse cve` lookups, which have no project source."
+    },
     "verdictReason": { "type": "string" },
     "briefing": { "type": "string" },
     "exposureNote": { "type": "string" },
     "suppressed": { "type": "boolean" },
-    "suppressionReason": { "type": "string" }
+    "suppressionReason": { "type": "string" },
+    "reachability": {
+      "type": "object",
+      "description": "Whether app code reaches the advisory's vulnerable symbol. Anything not proven unreached is treated as reachable.",
+      "required": ["status", "tier", "reason"],
+      "properties": {
+        "status": { "enum": ["reachable", "potentially_reachable", "not_reached", "not_in_production"] },
+        "tier": { "enum": [0, 1, 2], "description": "0 unknown, 1 package imported, 2 vulnerable function referenced" },
+        "reason": { "type": "string" },
+        "symbols": { "type": "array", "items": { "type": "string" } },
+        "symbolSource": { "type": "string" },
+        "callPaths": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["steps"],
+            "properties": {
+              "steps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["symbol"],
+                  "properties": {
+                    "file": { "type": "string", "description": "Relative to the scan root; empty for package symbols" },
+                    "line": { "type": "integer", "minimum": 1 },
+                    "column": { "type": "integer", "minimum": 1 },
+                    "symbol": { "type": "string", "description": "e.g. 'import lodash' or 'lodash.template'" },
+                    "code": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "unknowns": { "type": "array", "items": { "type": "string" } },
+        "condition": {
+          "type": "object",
+          "description": "A condition the advisory itself states for a project to be affected, and whether this project meets it. Only not_met changes a verdict: a weaponized finding becomes REVIEW instead of FIX NOW.",
+          "required": ["id", "text", "status", "detail", "source"],
+          "properties": {
+            "id": { "type": "string", "description": "e.g. 'vite-dev-server-exposed'" },
+            "text": { "type": "string" },
+            "status": { "enum": ["met", "not_met", "unknown"] },
+            "detail": { "type": "string", "description": "What the project shows" },
+            "file": { "type": "string", "description": "Relative to the project directory; may start with ../ for a script elsewhere in the repository" },
+            "line": { "type": "integer", "minimum": 1 },
+            "source": { "type": "string", "description": "URL of the advisory that states the condition" }
+          }
+        }
+      }
+    }
   }
 }

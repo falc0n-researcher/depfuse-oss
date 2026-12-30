@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/falc0n-researcher/depfuse-oss/internal/clock"
 	"github.com/falc0n-researcher/depfuse-oss/internal/intel"
 	"github.com/falc0n-researcher/depfuse-oss/internal/intel/feeds"
 	"github.com/falc0n-researcher/depfuse-oss/pkg/models"
@@ -45,6 +46,9 @@ func (c *Classifier) Classify(cve models.CveMatch) (models.Classification, error
 		case models.SourceKEV:
 			signals.KEV = true
 			claim := "Listed in VulnCheck Known Exploited Vulnerabilities catalog"
+			if strings.HasPrefix(a.ID, "CISA-KEV:") {
+				claim = "Listed in CISA Known Exploited Vulnerabilities catalog"
+			}
 			if strings.HasPrefix(a.ID, "KEV-CITE:") {
 				claim = "Active exploitation cited by VulnCheck KEV"
 			}
@@ -77,6 +81,31 @@ func (c *Classifier) Classify(cve models.CveMatch) (models.Classification, error
 		}
 	}
 
+	// A compromised version outranks every exploit signal: the attacker's code
+	// is the package itself, so it runs on install or import, not only when a
+	// vulnerable function is called.
+	if s, ok := SabotageFor(cve); ok {
+		signals.Malicious, signals.Sabotage = true, true
+		evidence = append([]models.Citation{{
+			Claim:  "Deliberate sabotage: " + s.What + "; last good release " + s.LastGood,
+			Source: models.SourceOSV,
+			URL:    s.Sources[0],
+			Title:  s.Advisory,
+		}}, evidence...)
+	} else if cve.IsMalicious() {
+		signals.Malicious = true
+		id := cve.OSVID
+		if id == "" {
+			id = cve.AdvisoryID()
+		}
+		evidence = append([]models.Citation{{
+			Claim:  "This version was published with malicious code (malicious-package advisory " + id + ")",
+			Source: models.SourceOSV,
+			URL:    firstRef(cve.References),
+			Title:  id,
+		}}, evidence...)
+	}
+
 	tier := computePriority(signals)
 	// Enforce unverified PoC cap at T2
 	if tier > models.PriorityP2 && signals.PoCPresent && !signals.PoCVerified && !signals.KEV && !signals.Nuclei && !signals.Metasploit {
@@ -87,12 +116,17 @@ func (c *Classifier) Classify(cve models.CveMatch) (models.Classification, error
 	if sourceCount > 0 {
 		confidence = math.Min(1.0, (trustSum/float64(sourceCount))*corroborationFactor(sourceCount))
 	}
+	// The malicious-package record is itself an authoritative source (OSV,
+	// GitHub, OpenSSF), so a compromised version is never low confidence.
+	if signals.Malicious && confidence < 0.9 {
+		confidence = 0.9
+	}
 
 	if freshest.IsZero() {
 		freshest = cve.Published
 	}
 	if freshest.IsZero() {
-		freshest = time.Now().UTC()
+		freshest = clock.Now()
 	}
 
 	if len(evidence) == 0 && cve.Summary != "" {
@@ -115,7 +149,7 @@ func (c *Classifier) Classify(cve models.CveMatch) (models.Classification, error
 }
 
 func computePriority(s models.Signals) models.Priority {
-	if s.KEV {
+	if s.Malicious || s.KEV {
 		return models.PriorityP0
 	}
 	if s.Nuclei || s.Metasploit || s.PoCVerified {

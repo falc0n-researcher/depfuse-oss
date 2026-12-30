@@ -1,0 +1,9 @@
+# Wrapped by util.promisify
+vulnerable: CVE-2022-23540 verify
+called: yes
+deps: jsonwebtoken@8.5.1
+-- index.js --
+const { promisify } = require('util')
+const jwt = require('jsonwebtoken')
+const verify = promisify(jwt.verify)
+verify('token', 'key', () => {}).catch(() => {})

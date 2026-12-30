@@ -108,7 +108,6 @@ func TestParsePNPMLockfileVersion6(t *testing.T) {
 	require.Len(t, comps, 1)
 	require.Equal(t, "lodash", comps[0].Name)
 	require.Equal(t, "4.17.21", comps[0].Version)
-	require.Equal(t, lockfile.PathConfidenceLow, comps[0].PathConfidence)
 }
 
 func TestParsePNPMLockfileVersion9NoLeadingSlash(t *testing.T) {
@@ -121,25 +120,6 @@ func TestParsePNPMLockfileVersion9NoLeadingSlash(t *testing.T) {
 	require.Len(t, comps, 1, "pnpm lockfileVersion 9 packages: keys have no leading slash and must still parse")
 	require.Equal(t, "lodash", comps[0].Name)
 	require.Equal(t, "4.17.21", comps[0].Version)
-}
-
-const yarnLockV1 = `# yarn lockfile v1
-
-lodash@^4.17.21:
-  version "4.17.21"
-  resolved "https://registry.yarnpkg.com/lodash/-/lodash-4.17.21.tgz"
-`
-
-func TestParseYarnPathConfidenceIsLow(t *testing.T) {
-	manifest, lock := writeTempLockfile(t, "yarn.lock", yarnLockV1)
-	deps, err := lockfile.LoadManifestDeps(manifest)
-	require.NoError(t, err)
-
-	comps, err := lockfile.ParseYarn(manifest, deps, lock)
-	require.NoError(t, err)
-	require.Len(t, comps, 1)
-	require.Equal(t, lockfile.PathConfidenceLow, comps[0].PathConfidence)
-	require.Equal(t, []string{"lodash"}, comps[0].Path)
 }
 
 func TestParseManifestOnlySpecs(t *testing.T) {

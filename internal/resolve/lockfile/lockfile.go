@@ -2,10 +2,11 @@ package lockfile
 
 import (
 	"encoding/json"
-	"os"
+	"sort"
 	"strings"
 
 	"github.com/falc0n-researcher/depfuse-oss/internal/purl"
+	"github.com/falc0n-researcher/depfuse-oss/internal/safefile"
 	"github.com/falc0n-researcher/depfuse-oss/internal/semver"
 	"github.com/falc0n-researcher/depfuse-oss/pkg/models"
 )
@@ -31,7 +32,7 @@ const (
 
 // LoadManifestDeps reads package.json dependency sections.
 func LoadManifestDeps(manifestPath string) (ManifestDeps, error) {
-	data, err := os.ReadFile(manifestPath)
+	data, err := safefile.Read(manifestPath, safefile.MaxLockfile)
 	if err != nil {
 		return ManifestDeps{}, err
 	}
@@ -65,14 +66,23 @@ func LoadManifestDeps(manifestPath string) (ManifestDeps, error) {
 // the npm registry (online) before matching — never silently treated as "*".
 func ParseManifestOnly(manifestPath string, deps ManifestDeps) ([]models.Component, error) {
 	build := func(name string, scope models.Scope) models.Component {
+		var importNames []string
 		spec := deps.Specs[name]
+		if real, inner, ok := aliasTarget(spec); ok {
+			if real != name {
+				importNames = []string{name}
+				name = real
+			}
+			spec = inner
+		}
 		c := models.Component{
-			Name:     name,
-			Scope:    scope,
-			Direct:   true,
-			Path:     []string{name},
-			Manifest: manifestPath,
-			Spec:     spec,
+			Name:        name,
+			ImportNames: importNames,
+			Scope:       scope,
+			Direct:      true,
+			Path:        []string{name},
+			Manifest:    manifestPath,
+			Spec:        spec,
 		}
 		if ver, ok := exactSpecVersion(spec); ok {
 			c.Version = ver
@@ -111,9 +121,97 @@ type npmLock struct {
 }
 
 type npmLockPackage struct {
-	Version      string            `json:"version"`
-	Dev          bool              `json:"dev"`
-	Dependencies map[string]string `json:"dependencies"`
+	// Name is recorded when it differs from the install path: an npm alias
+	// installs lodash at node_modules/lodash4.
+	Name                 string            `json:"name"`
+	Version              string            `json:"version"`
+	Dev                  bool              `json:"dev"`
+	Dependencies         map[string]string `json:"dependencies"`
+	DevDependencies      map[string]string `json:"devDependencies"`
+	OptionalDependencies map[string]string `json:"optionalDependencies"`
+	PeerDependencies     map[string]string `json:"peerDependencies"`
+	// PeerDependenciesMeta can name optional peers that npm leaves out of
+	// peerDependencies (webpack's webpack-cli); the package still loads them.
+	PeerDependenciesMeta map[string]json.RawMessage `json:"peerDependenciesMeta"`
+	Bin                  json.RawMessage            `json:"bin"`
+	HasInstallScript     bool                       `json:"hasInstallScript"`
+}
+
+// realName is the package's registry name, given the name it is installed as.
+func (p npmLockPackage) realName(installed string) string {
+	if p.Name != "" {
+		return p.Name
+	}
+	return installed
+}
+
+// importNames returns the ImportNames of a copy installed under the given
+// names: nil when none differs from the real name.
+func importNames(name string, installed ...string) []string {
+	out := append([]string(nil), installed...)
+	sort.Strings(out)
+	for _, n := range out {
+		if n != name {
+			return out
+		}
+	}
+	return nil
+}
+
+// aliasTarget splits an "npm:real@^4" spec into the real package and range.
+func aliasTarget(spec string) (name, rng string, ok bool) {
+	inner, ok := strings.CutPrefix(strings.TrimSpace(spec), "npm:")
+	if !ok || inner == "" || !strings.ContainsAny(inner[:1], "@abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_") {
+		return "", "", false // "npm:^4": a range, no other name
+	}
+	if i := strings.LastIndex(inner, "@"); i > 0 {
+		return inner[:i], inner[i+1:], true
+	}
+	return inner, "*", true
+}
+
+// bins returns the command names a lockfile entry installs. npm records
+// "bin" as an object; a string means one command named after the package.
+func (p npmLockPackage) bins(name string) []string {
+	if len(p.Bin) == 0 {
+		return nil
+	}
+	var m map[string]string
+	if json.Unmarshal(p.Bin, &m) == nil {
+		out := make([]string, 0, len(m))
+		for k := range m {
+			out = append(out, k)
+		}
+		sort.Strings(out)
+		return out
+	}
+	var s string
+	if json.Unmarshal(p.Bin, &s) == nil && s != "" {
+		if i := strings.LastIndex(name, "/"); i >= 0 {
+			return []string{name[i+1:]}
+		}
+		return []string{name}
+	}
+	return nil
+}
+
+// npmAppDeclared returns the install paths the root project and workspace
+// packages resolve their declared dependencies to.
+func npmAppDeclared(packages map[string]npmLockPackage) map[string]bool {
+	out := map[string]bool{}
+	for pkgPath, pkg := range packages {
+		if strings.Contains(pkgPath, "node_modules/") {
+			continue
+		}
+		for _, deps := range []map[string]string{pkg.Dependencies, pkg.DevDependencies, pkg.OptionalDependencies, pkg.PeerDependencies} {
+			for name := range deps {
+				if target := npmResolveFrom(packages, pkgPath, name); target != "" {
+					out[target] = true
+				}
+			}
+		}
+	}
+	return out
 }
 
 type npmLockDep struct {
@@ -124,7 +222,7 @@ type npmLockDep struct {
 
 // ParseNPM parses package-lock.json v2/v3.
 func ParseNPM(manifestPath string, deps ManifestDeps, lockPath string) ([]models.Component, error) {
-	data, err := os.ReadFile(lockPath)
+	data, err := safefile.Read(lockPath, safefile.MaxLockfile)
 	if err != nil {
 		return nil, err
 	}
@@ -141,8 +239,16 @@ func ParseNPM(manifestPath string, deps ManifestDeps, lockPath string) ([]models
 
 func parseNPMPackages(manifestPath string, packages map[string]npmLockPackage, deps ManifestDeps) ([]models.Component, error) {
 	paths := npmDependencyPaths(packages, deps)
+	dependents := npmDependents(packages)
+	declared := npmAppDeclared(packages)
+	installPaths := make([]string, 0, len(packages))
+	for pkgPath := range packages {
+		installPaths = append(installPaths, pkgPath)
+	}
+	sort.Strings(installPaths)
 	var out []models.Component
-	for pkgPath, pkg := range packages {
+	for _, pkgPath := range installPaths {
+		pkg := packages[pkgPath]
 		if pkgPath == "" {
 			continue
 		}
@@ -150,27 +256,110 @@ func parseNPMPackages(manifestPath string, packages map[string]npmLockPackage, d
 		if name == "" || pkg.Version == "" {
 			continue
 		}
+		// The install path names what code imports; an alias entry records the
+		// real package, which is what advisories are about.
+		installed := name
+		name = pkg.realName(installed)
+		// npm's own "dev" flag is authoritative: it is set only when every
+		// path to this copy runs through devDependencies. The manifest is not
+		// consulted, since a package declared as a devDependency can also be
+		// pulled in by a production dependency, and is then in production.
 		scope := models.ScopeProd
-		if pkg.Dev || deps.Dev[name] {
+		if pkg.Dev {
 			scope = models.ScopeDev
 		}
-		direct := deps.Prod[name] || deps.Dev[name]
-		chain := paths[name]
+		// Only a copy app code can resolve (node_modules/<name> at the root or
+		// in a workspace) is the direct dependency; nested copies under other
+		// packages are theirs.
+		direct := (deps.Prod[installed] || deps.Dev[installed]) && models.AppResolvable(pkgPath)
+		chain := append([]string(nil), paths[installed]...)
 		if len(chain) == 0 {
 			chain = []string{name}
 		}
+		chain[len(chain)-1] = name
 		out = append(out, models.Component{
-			Name:           name,
-			Version:        pkg.Version,
-			PURL:           purl.NPM(name, pkg.Version),
-			Scope:          scope,
-			Direct:         direct,
-			Path:           chain,
-			Manifest:       manifestPath,
-			PathConfidence: PathConfidenceExact,
+			Name:            name,
+			ImportNames:     importNames(name, installed),
+			Version:         pkg.Version,
+			PURL:            purl.NPM(name, pkg.Version),
+			Scope:           scope,
+			ScopeExact:      true,
+			Direct:          direct,
+			Path:            chain,
+			Manifest:        manifestPath,
+			PathConfidence:  PathConfidenceExact,
+			InstallPath:     pkgPath,
+			Dependents:      dependents[pkgPath],
+			DependentsKnown: true,
+			DeclaredByApp:   declared[pkgPath] || direct,
+			Bins:            pkg.bins(name),
+			InstallScript:   pkg.HasInstallScript,
 		})
 	}
 	return out, nil
+}
+
+// npmDependents maps each installed copy (by lockfile install path) to the
+// sorted names of third-party packages that load that exact copy, following
+// Node's resolution: a package at P requiring N gets the nearest
+// P/node_modules/N, then each ancestor's node_modules/N. The root project and
+// workspace packages are app code and are not listed.
+func npmDependents(packages map[string]npmLockPackage) map[string][]string {
+	out := map[string][]string{}
+	for pkgPath, pkg := range packages {
+		if !strings.Contains(pkgPath, "node_modules/") {
+			continue // root or workspace: app code, analyzed directly
+		}
+		parent := pkg.realName(npmPackageName(pkgPath))
+		names := make([]string, 0, len(pkg.Dependencies)+len(pkg.OptionalDependencies)+len(pkg.PeerDependencies))
+		for child := range pkg.Dependencies {
+			names = append(names, child)
+		}
+		for child := range pkg.OptionalDependencies {
+			names = append(names, child)
+		}
+		for child := range pkg.PeerDependencies {
+			names = append(names, child)
+		}
+		for child := range pkg.PeerDependenciesMeta {
+			names = append(names, child)
+		}
+		for _, child := range names {
+			target := npmResolveFrom(packages, pkgPath, child)
+			if target != "" && target != pkgPath {
+				out[target] = appendUnique(out[target], parent)
+			}
+		}
+	}
+	for k := range out {
+		sort.Strings(out[k])
+	}
+	return out
+}
+
+// npmResolveFrom returns the install path Node would load for name when
+// required from the package installed at from ("" for the root project).
+func npmResolveFrom(packages map[string]npmLockPackage, from, name string) string {
+	dir := from
+	for {
+		cand := "node_modules/" + name
+		if dir != "" {
+			cand = dir + "/" + cand
+		}
+		if _, ok := packages[cand]; ok {
+			return cand
+		}
+		if dir == "" {
+			return ""
+		}
+		// Step out of the current package: "a/node_modules/b" -> "a"; a
+		// top-level or workspace package falls back to the root.
+		if i := strings.LastIndex(dir, "/node_modules/"); i >= 0 {
+			dir = dir[:i]
+		} else {
+			dir = ""
+		}
+	}
 }
 
 func npmDependencyPaths(packages map[string]npmLockPackage, deps ManifestDeps) map[string][]string {
@@ -193,27 +382,28 @@ func npmDependencyPaths(packages map[string]npmLockPackage, deps ManifestDeps) m
 		direct[k] = true
 	}
 
+	// Breadth first with sorted children: the shortest chain wins, and equal
+	// lengths break lexicographically, whatever the map iteration order.
 	paths := map[string][]string{}
-	var walk func(node string, chain []string, seen map[string]bool)
-	walk = func(node string, chain []string, seen map[string]bool) {
-		if seen[node] {
-			return
-		}
-		seen[node] = true
-		chain = append(chain, node)
-		if prev, ok := paths[node]; !ok || len(chain) < len(prev) {
-			paths[node] = append([]string(nil), chain...)
-		}
-		for _, child := range children[node] {
-			childSeen := map[string]bool{}
-			for k, v := range seen {
-				childSeen[k] = v
+	var queue []string
+	visit := func(names []string, chain []string) {
+		sort.Strings(names)
+		for _, n := range names {
+			if paths[n] == nil {
+				paths[n] = append(append([]string(nil), chain...), n)
+				queue = append(queue, n)
 			}
-			walk(child, chain, childSeen)
 		}
 	}
+	roots := make([]string, 0, len(direct))
 	for name := range direct {
-		walk(name, nil, map[string]bool{})
+		roots = append(roots, name)
+	}
+	visit(roots, nil)
+	for len(queue) > 0 {
+		n := queue[0]
+		queue = queue[1:]
+		visit(children[n], paths[n])
 	}
 	return paths
 }
@@ -234,17 +424,26 @@ func parseNPMLegacy(manifestPath string, rootDeps map[string]npmLockDep, deps Ma
 		if dep.Version == "" {
 			return
 		}
+		// npm v1 records "dev" per entry; a copy nested under a dev-only
+		// package is loaded only by it. The manifest is not consulted (see
+		// parseNPMPackages).
 		scope := models.ScopeProd
-		if dep.Dev || inheritedDev || deps.Dev[name] {
+		if dep.Dev || inheritedDev {
 			scope = models.ScopeDev
 		}
 		direct := deps.Prod[name] || deps.Dev[name]
+		installed, version := name, dep.Version
+		if real, v, ok := aliasTarget(version); ok {
+			name, version = real, v // "npm:lodash@4.17.15"
+		}
 		path := append(append([]string(nil), chain...), name)
 		out = append(out, models.Component{
 			Name:           name,
-			Version:        dep.Version,
-			PURL:           purl.NPM(name, dep.Version),
+			ImportNames:    importNames(name, installed),
+			Version:        version,
+			PURL:           purl.NPM(name, version),
 			Scope:          scope,
+			ScopeExact:     true,
 			Direct:         direct,
 			Path:           path,
 			Manifest:       manifestPath,
@@ -282,147 +481,4 @@ func keys(m map[string]string) map[string]bool {
 		out[k] = true
 	}
 	return out
-}
-
-// ParseYarn parses yarn.lock v1 or Yarn Berry (v2+) format.
-func ParseYarn(manifestPath string, deps ManifestDeps, lockPath string) ([]models.Component, error) {
-	data, err := os.ReadFile(lockPath)
-	if err != nil {
-		return nil, err
-	}
-	content := string(data)
-	var entries map[string]string
-	if isYarnBerryLock(content) {
-		entries = parseYarnBerryLock(content)
-	} else {
-		entries = parseYarnLock(content)
-	}
-	var out []models.Component
-	for name, version := range entries {
-		scope := models.ScopeProd
-		if deps.Dev[name] {
-			scope = models.ScopeDev
-		}
-		direct := deps.Prod[name] || deps.Dev[name]
-		out = append(out, models.Component{
-			Name:           name,
-			Version:        version,
-			PURL:           purl.NPM(name, version),
-			Scope:          scope,
-			Direct:         direct,
-			Path:           []string{name},
-			Manifest:       manifestPath,
-			PathConfidence: PathConfidenceLow,
-		})
-	}
-	return out, nil
-}
-
-func parseYarnLock(content string) map[string]string {
-	out := map[string]string{}
-	lines := strings.Split(content, "\n")
-	var currentKey string
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" || line == "# yarn lockfile v1" {
-			continue
-		}
-		if !strings.HasPrefix(line, " ") && strings.HasSuffix(line, ":") {
-			currentKey = strings.TrimSuffix(line, ":")
-			continue
-		}
-		if strings.HasPrefix(line, "version ") && currentKey != "" {
-			ver := strings.Trim(strings.TrimPrefix(line, "version "), "\"")
-			name := yarnPackageName(currentKey)
-			if name != "" {
-				out[name] = ver
-			}
-		}
-	}
-	return out
-}
-
-func yarnPackageName(key string) string {
-	at := strings.LastIndex(key, "@")
-	if at <= 0 {
-		return key
-	}
-	return key[:at]
-}
-
-// ParsePNPM parses pnpm-lock.yaml package entries.
-func ParsePNPM(manifestPath string, deps ManifestDeps, lockPath string) ([]models.Component, error) {
-	data, err := os.ReadFile(lockPath)
-	if err != nil {
-		return nil, err
-	}
-	packages := parsePNPMPackages(string(data))
-	var out []models.Component
-	for name, version := range packages {
-		scope := models.ScopeProd
-		if deps.Dev[name] {
-			scope = models.ScopeDev
-		}
-		direct := deps.Prod[name] || deps.Dev[name]
-		out = append(out, models.Component{
-			Name:           name,
-			Version:        version,
-			PURL:           purl.NPM(name, version),
-			Scope:          scope,
-			Direct:         direct,
-			Path:           []string{name},
-			Manifest:       manifestPath,
-			PathConfidence: PathConfidenceLow,
-		})
-	}
-	return out, nil
-}
-
-func parsePNPMPackages(content string) map[string]string {
-	out := map[string]string{}
-	lines := strings.Split(content, "\n")
-	inPackages := false
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "packages:" {
-			inPackages = true
-			continue
-		}
-		if inPackages && !strings.HasPrefix(line, "  ") && strings.HasSuffix(trimmed, ":") {
-			if trimmed != "packages:" {
-				break
-			}
-		}
-		if inPackages && isPNPMPackageKeyLine(line, trimmed) {
-			entry := strings.TrimSuffix(trimmed, ":")
-			entry = strings.TrimPrefix(entry, "/")
-			at := strings.LastIndex(entry, "@")
-			if at <= 0 {
-				continue
-			}
-			name := entry[:at]
-			version := entry[at+1:]
-			if paren := strings.Index(version, "("); paren > 0 {
-				version = version[:paren]
-			}
-			out[name] = version
-		}
-	}
-	return out
-}
-
-// isPNPMPackageKeyLine reports whether line is a top-level entry under
-// packages: (exactly 2-space indent — nested metadata like "resolution:" or
-// "engines:" is indented 4+). lockfileVersion 6 prefixes keys with "/" (e.g.
-// "  /lodash@4.17.21:"); lockfileVersion 9 dropped the leading slash (e.g.
-// "  lodash@4.17.21:"), so both are accepted here.
-func isPNPMPackageKeyLine(line, trimmed string) bool {
-	if !strings.HasPrefix(line, "  ") || strings.HasPrefix(line, "   ") {
-		return false
-	}
-	if !strings.HasSuffix(trimmed, ":") {
-		return false
-	}
-	key := strings.TrimPrefix(trimmed, "/")
-	return strings.Contains(key, "@")
 }

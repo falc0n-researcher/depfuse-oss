@@ -1,0 +1,25 @@
+# Releases deliberately broken by their own maintainer, whose advisories carry
+# no malware tag (no OSV MAL- record, no CWE-506/CWE-912), so they would
+# otherwise be triaged as ordinary bugs. Each entry names the advisory, the
+# versions it covers and where the sabotage is documented.
+#
+# Add an entry only when the advisory itself describes a deliberate release,
+# and only for that advisory's exact versions: a broad range (every version
+# after X) is not evidence that each of those versions was sabotaged.
+sabotage:
+  - advisory: GHSA-5rqg-jm4f-cqx7
+    package: colors
+    versions: ["1.4.1", "1.4.2", "1.4.44-liberty-2"]
+    what: the maintainer published an infinite loop that prints garbage to the console (January 2022)
+    last_good: "1.4.0"
+    sources:
+      - https://github.com/advisories/GHSA-5rqg-jm4f-cqx7
+      - https://github.com/Marak/colors.js/issues/285
+  - advisory: GHSA-5w9c-rv96-fr7g
+    package: faker
+    versions: ["6.6.6"]
+    what: the maintainer removed the package's working code (January 2022)
+    last_good: "5.5.3"
+    sources:
+      - https://github.com/advisories/GHSA-5w9c-rv96-fr7g
+      - https://github.com/Marak/faker.js/issues/1339

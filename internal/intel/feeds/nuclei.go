@@ -33,9 +33,8 @@ func (f *Nuclei) Fetch(ctx context.Context, runID string) ([]intel.NormalizedRec
 		if err := os.MkdirAll(f.CacheDir, 0o755); err != nil {
 			return nil, err
 		}
-		cmd := exec.CommandContext(ctx, "git", "clone", "--depth", "1", nucleiRepo, dir)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return nil, fmt.Errorf("nuclei clone: %w: %s", err, out)
+		if err := cloneNuclei(ctx, dir); err != nil {
+			return nil, err
 		}
 	} else {
 		cmd := exec.CommandContext(ctx, "git", "-C", dir, "pull", "--ff-only")
@@ -135,4 +134,28 @@ func addCVEIDsFromYAMLNode(node yaml.Node, seen map[string]bool, cves *[]string)
 			addCVEIDsFromYAMLNode(*child, seen, cves)
 		}
 	}
+}
+
+// cloneNuclei makes a shallow clone of the templates repo, retrying once.
+// Large shallow clones over HTTP/2 die mid-pack on slow or lossy links
+// ("RPC failed; curl 92 HTTP/2 stream ... was not closed cleanly"), so the
+// clone runs over HTTP/1.1, and a failed attempt's partial directory is
+// removed before the retry.
+func cloneNuclei(ctx context.Context, dir string) error {
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		_ = os.RemoveAll(dir)
+		cmd := exec.CommandContext(ctx, "git", "-c", "http.version=HTTP/1.1",
+			"clone", "--depth", "1", "--single-branch", nucleiRepo, dir)
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			return nil
+		}
+		lastErr = fmt.Errorf("nuclei clone: %w: %s", err, strings.TrimSpace(string(out)))
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	_ = os.RemoveAll(dir)
+	return lastErr
 }

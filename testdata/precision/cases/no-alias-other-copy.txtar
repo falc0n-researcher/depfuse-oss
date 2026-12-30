@@ -1,0 +1,6 @@
+# Fixed copy used, vulnerable alias idle
+vulnerable: CVE-2021-23337 template
+called: no
+deps: lodash@4.18.1 old-lodash=lodash@4.17.20
+-- index.js --
+require('lodash').template('hi')

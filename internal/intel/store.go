@@ -46,6 +46,10 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := s.RepairCVEAliases(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	s.version, _ = s.metaGet("snapshot_version")
 	if s.version == "" {
 		s.version, _ = s.metaGet("version")
@@ -84,14 +88,23 @@ func (s *Store) IsWeaponizedOnly() bool {
 	return v == "true"
 }
 
-// Hash returns a SHA256 hash of the database file.
+// Hash returns a short SHA256 fingerprint of the intelligence snapshot.
+//
+// The hash covers the snapshot version and every feed's last successful run
+// and content digest — not the database file, which scans themselves modify
+// (history, caches). Two scans against the same collected intel report the
+// same hash.
 func (s *Store) Hash() (string, error) {
-	data, err := os.ReadFile(s.path)
+	stamps, err := s.FeedStamps()
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:8]), nil
+	h := sha256.New()
+	fmt.Fprintf(h, "version\x00%s\n", s.Version())
+	for _, st := range stamps {
+		fmt.Fprintf(h, "%s\x00%s\x00%s\n", st.Name, st.LastSuccessAt, st.ContentSHA256)
+	}
+	return hex.EncodeToString(h.Sum(nil)[:8]), nil
 }
 
 func (s *Store) metaGet(key string) (string, error) {

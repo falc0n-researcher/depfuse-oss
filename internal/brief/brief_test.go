@@ -19,7 +19,7 @@ func TestTemplateBriefingHasEvidence(t *testing.T) {
 	text := brief.Render(
 		models.Component{Name: "express", Version: "4.17.1"},
 		models.CveMatch{CVEID: "CVE-2022-22965", Summary: "Spring RCE"},
-		class, models.VerdictFixNow, "hold",
+		class, models.VerdictFixNow, "hold", nil,
 	)
 	require.Contains(t, text, "CVE-2022-22965")
 	require.Contains(t, text, "Nuclei")
@@ -31,7 +31,7 @@ func TestAbstainOnSilence(t *testing.T) {
 	text := brief.Render(
 		models.Component{Name: "pkg", Version: "1.0.0"},
 		models.CveMatch{CVEID: "CVE-2020-0001"},
-		class, models.VerdictFixSoon, "fix",
+		class, models.VerdictReview, "fix", nil,
 	)
 	require.Contains(t, text, "abstaining")
 }
@@ -47,7 +47,7 @@ func TestExploitDBNarrative(t *testing.T) {
 	text := brief.Render(
 		models.Component{Name: "jquery", Version: "3.2.1"},
 		models.CveMatch{CVEID: "CVE-2019-11358"},
-		class, models.VerdictFixSoon, "fix",
+		class, models.VerdictReview, "fix", nil,
 	)
 	require.Contains(t, text, "Exploit-DB")
 	require.NotContains(t, text, "No weaponization evidence available from indexed sources")

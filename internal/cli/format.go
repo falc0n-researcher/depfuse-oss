@@ -6,7 +6,7 @@ import (
 )
 
 var (
-	formatsScan    = []string{"cli", "json", "jsonl", "html", "sarif"}
+	formatsScan    = []string{"cli", "json", "jsonl", "html", "sarif", "openvex"}
 	formatsMemory  = []string{"cli", "json", "markdown", "md"}
 	formatsCollect = []string{"cli", "json"}
 )

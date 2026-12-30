@@ -1,0 +1,8 @@
+# Call sits in a function nothing calls
+vulnerable: CVE-2021-23337 template
+called: no
+deps: lodash@4.17.20
+-- index.js --
+const _ = require('lodash')
+function unused() { return _.template('hi') }
+_.chunk([1], 1)

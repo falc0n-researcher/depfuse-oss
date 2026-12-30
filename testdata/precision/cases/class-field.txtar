@@ -1,0 +1,10 @@
+# Stored on an instance
+vulnerable: CVE-2021-23337 template
+called: yes
+deps: lodash@4.17.20
+-- index.js --
+class View {
+  constructor() { this.lib = require('lodash') }
+  render() { return this.lib.template('hi') }
+}
+new View().render()

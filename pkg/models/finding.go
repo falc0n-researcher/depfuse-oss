@@ -96,30 +96,57 @@ func ParsePriority(s string) Priority {
 	}
 }
 
-// Verdict is the deterministic action a developer should take.
+// Verdict is the deterministic triage bucket for a finding. Project scans
+// combine tier-2 reachability with exploit evidence:
+//
+//	FIX NOW    reachable (or not provably unreachable) AND weaponized
+//	REVIEW     reachable (or not provably unreachable), no weaponization signal
+//	SUPPRESSED tier-2 analysis found no call path into the vulnerable code
+//
+// SUPPRESSED is exported to OpenVEX as not_affected /
+// vulnerable_code_not_in_execute_path. It is unrelated to the ignore-file
+// mechanism, whose findings land in ScanResult.Suppressed.
 type Verdict string
 
 const (
-	VerdictFixNow  Verdict = "FIX NOW"
-	VerdictFixSoon Verdict = "FIX SOON"
-	VerdictOK      Verdict = "OK"
+	VerdictFixNow     Verdict = "FIX NOW"
+	VerdictReview     Verdict = "REVIEW"
+	VerdictSuppressed Verdict = "SUPPRESSED"
 
 	// Advisory verdicts are used for scope-free lookups (`cve` command), where
-	// no production/dev placement exists to ground a release-gate decision. They
-	// describe patch urgency, not a release gate.
+	// there is no project source to assess reachability against. They describe
+	// patch urgency, not a triage bucket.
 	VerdictPatchNow  Verdict = "PATCH NOW"
 	VerdictPatchSoon Verdict = "PATCH SOON"
 	VerdictWatch     Verdict = "WATCH"
 )
 
-// IsAction reports whether a verdict represents required action (used to group
-// findings in reports and CI).
+// IsAction reports whether a verdict asks a developer to patch (used to
+// group findings in reports).
 func (v Verdict) IsAction() bool {
 	switch v {
-	case VerdictFixNow, VerdictFixSoon, VerdictPatchNow, VerdictPatchSoon:
+	case VerdictFixNow, VerdictPatchNow, VerdictPatchSoon:
 		return true
 	default:
 		return false
+	}
+}
+
+// Rank orders verdicts for sorting: lower is more urgent.
+func (v Verdict) Rank() int {
+	switch v {
+	case VerdictFixNow, VerdictPatchNow:
+		return 0
+	case VerdictPatchSoon:
+		return 1
+	case VerdictReview:
+		return 2
+	case VerdictWatch:
+		return 3
+	case VerdictSuppressed:
+		return 4
+	default:
+		return 5
 	}
 }
 
@@ -174,10 +201,18 @@ type Signals struct {
 	ExploitDB   bool    `json:"exploitdb"`
 	PoCVerified bool    `json:"pocVerified"`
 	PoCPresent  bool    `json:"pocPresent"`
+	// Malicious: the matched version was published with malicious code.
+	Malicious bool `json:"malicious,omitempty"`
+	// Sabotage: a Malicious release its own maintainer deliberately broke
+	// (curated list). Remove it; nothing was stolen, so no secret rotation.
+	Sabotage bool `json:"sabotage,omitempty"`
 }
 
 // Finding is a complete scan result row.
 type Finding struct {
+	// Project is the label of the project the finding belongs to in a
+	// multi-project scan (see ScanMeta.Projects).
+	Project           string           `json:"project,omitempty"`
 	Component         Component        `json:"component"`
 	CveMatch          CveMatch         `json:"cve"`
 	Classification    Classification   `json:"classification"`
@@ -194,6 +229,7 @@ type Finding struct {
 	DecisionReason    string           `json:"decisionReason,omitempty"`
 	ReopenSummary     string           `json:"reopenSummary,omitempty"`
 	PackageContext    *PackageContext  `json:"packageContext,omitempty"`
+	Reachability      *Reachability    `json:"reachability,omitempty"`
 }
 
 // ScanMeta holds scan metadata.
@@ -218,6 +254,43 @@ type ScanMeta struct {
 	DependencyTree  *DependencyTreeMeta `json:"dependencyTree,omitempty"`
 	Coverage        *ScanCoverageMeta   `json:"coverage,omitempty"`
 	InputMode       InputMode           `json:"inputMode,omitempty"`
+	Reachability    *ReachabilityMeta   `json:"reachability,omitempty"`
+	Feeds           []FeedStamp         `json:"feeds,omitempty"`
+	// Project identifies the scanned application (from its root package.json),
+	// used as the product in OpenVEX statements.
+	Project *ProjectRef `json:"project,omitempty"`
+	// Role says what the scanned project is for, when its manifest makes it
+	// obvious (a docs site, release automation). A label for reports; it
+	// never changes a verdict.
+	Role *ProjectRole `json:"role,omitempty"`
+	// VerdictPolicy records the thresholds behind FIX NOW / REVIEW /
+	// SUPPRESSED so a reader can re-derive every verdict from the findings.
+	VerdictPolicy *VerdictPolicy `json:"verdictPolicy,omitempty"`
+	// Projects lists each project of a multi-project scan (several
+	// lockfiles or repositories). Each finding names its project. Empty for
+	// a single-project scan.
+	Projects []ProjectSummary `json:"projects,omitempty"`
+	// SkippedLockfiles are lockfiles a multi-project search found but did
+	// not scan (vendored code, test fixtures), with why.
+	SkippedLockfiles []SkippedLockfile `json:"skippedLockfiles,omitempty"`
+}
+
+// ProjectSummary is one project's results within a multi-project scan.
+type ProjectSummary struct {
+	// Label is "<input>/<path inside it>", as findings name it.
+	Label string `json:"label"`
+	Path  string `json:"path"`
+	// Root is the directory of the input the project was found in, for
+	// paths relative to the repository.
+	Root       string       `json:"-"`
+	Project    *ProjectRef  `json:"project,omitempty"`
+	Role       *ProjectRole `json:"role,omitempty"`
+	Components int          `json:"componentCount"`
+	Summary    ScanSummary  `json:"summary"`
+	Coverage   string       `json:"coverage,omitempty"`
+	// Error is set when the project could not be scanned; the combined
+	// scan is then incomplete.
+	Error string `json:"error,omitempty"`
 }
 
 // ScanCoverageMeta describes lockfile and transitive resolution completeness.
@@ -231,7 +304,8 @@ type ScanCoverageMeta struct {
 	TotalCount          int    `json:"totalCount,omitempty"`
 	PeerDependencyCount int    `json:"peerDependencyCount,omitempty"`
 	// SnapshotMode is "online" (live OSV API), "full-offline-db" (a complete
-	// `depfuse collect` database used offline), or "embedded-snapshot" (the
+	// `depfuse collect` database used locally), "daily-bundle" (the downloaded
+	// daily bundle: OSV npm, CISA KEV, EPSS), or "embedded-snapshot" (the
 	// weaponized-only index bundled with the binary — quiet/non-tiering
 	// advisories are not indexed until `depfuse collect` runs).
 	SnapshotMode string `json:"snapshotMode,omitempty"`
@@ -257,7 +331,7 @@ const (
 	InputModeCVE InputMode = "cve"
 )
 
-// ScanSummary aggregates per-priority and per-action counts.
+// ScanSummary aggregates per-priority and per-verdict counts.
 type ScanSummary struct {
 	Total int `json:"total"`
 	P0    int `json:"p0"`
@@ -265,10 +339,44 @@ type ScanSummary struct {
 	P2    int `json:"p2"`
 	P3    int `json:"p3"`
 	P4    int `json:"p4"`
-	// Per action.
-	FixNow  int `json:"fixNow"`
-	FixSoon int `json:"fixSoon"`
-	OK      int `json:"ok"`
+	// Per verdict.
+	FixNow     int `json:"fixNow"`
+	Review     int `json:"review"`
+	Suppressed int `json:"suppressed"`
+	// Funnel is the flagged → reachable → weaponized triage funnel. Nil for
+	// scans without reachability analysis (package and CVE lookups).
+	Funnel *Funnel `json:"funnel,omitempty"`
+}
+
+// Funnel counts findings at each stage of the two-stage triage filter.
+// Every count is over the same findings: Flagged = Reachable +
+// PotentiallyReachable + NotReached, and FixNow <= Reachable +
+// PotentiallyReachable.
+type Funnel struct {
+	Flagged              int `json:"flagged"`
+	Reachable            int `json:"reachable"`
+	PotentiallyReachable int `json:"potentiallyReachable"`
+	NotReached           int `json:"notReached"`
+	// DevOnly counts findings on packages npm keeps out of a production
+	// install (lockfile "dev" flag). They are not counted as reachable.
+	DevOnly int `json:"devOnly,omitempty"`
+	// DevOnlyFixNow counts the development-only findings that stay FIX NOW
+	// because they are weaponized.
+	DevOnlyFixNow int `json:"devOnlyFixNow,omitempty"`
+	// DevOnlyReview counts the development-only findings in REVIEW: weaponized,
+	// but the project does not meet the condition the advisory states.
+	DevOnlyReview int `json:"devOnlyReview,omitempty"`
+	// ConditionNotMet counts weaponized findings that are REVIEW because the
+	// project does not meet the condition the advisory states.
+	ConditionNotMet int `json:"conditionNotMet,omitempty"`
+	// Weaponized counts findings with a weaponization signal regardless of
+	// reachability; FixNow is the reachable ∩ weaponized intersection.
+	Weaponized int `json:"weaponized"`
+	FixNow     int `json:"fixNow"`
+	// Compromised counts FIX NOW findings for versions published with
+	// malicious code. Reachability cannot rule those out, so they are never
+	// counted as notReached.
+	Compromised int `json:"compromised,omitempty"`
 }
 
 // WeaponizedExposure counts P0 + P1 — dependencies with public exploit
@@ -279,10 +387,47 @@ func (s ScanSummary) WeaponizedExposure() int { return s.P0 + s.P1 }
 // Backlog counts P3 + P4 — no actionable exploit signal.
 func (s ScanSummary) Backlog() int { return s.P3 + s.P4 }
 
+// ProjectRef names the scanned application.
+type ProjectRef struct {
+	Name    string `json:"name"`
+	Version string `json:"version,omitempty"`
+	PURL    string `json:"purl"`
+}
+
+// SkippedLockfile is a lockfile a multi-project scan found but did not scan.
+type SkippedLockfile struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+// Project roles.
+const (
+	RoleDocsSite       = "docs-site"
+	RoleReleaseTooling = "release-tooling"
+)
+
+// ProjectRole is what a scanned project is for, with the evidence.
+type ProjectRole struct {
+	Kind   string `json:"kind"`
+	Reason string `json:"reason"`
+}
+
+// VerdictPolicy is the rule set a project scan used to assign verdicts.
+type VerdictPolicy struct {
+	// EPSSThreshold is the EPSS score at or above which a CVE counts as
+	// weaponized even without KEV, exploit tooling or a public PoC.
+	EPSSThreshold float64 `json:"epssThreshold"`
+	Compromised   string  `json:"compromised,omitempty"`
+	Weaponized    string  `json:"weaponized"`
+	Conditional   string  `json:"conditional,omitempty"`
+	Suppressed    string  `json:"suppressed"`
+	Unresolved    string  `json:"unresolved"`
+}
+
 // CurrentSchemaVersion is the ScanResult JSON contract version. Bump it (and
 // schemas/scan-result.schema.json) only on a breaking change to top-level
 // field names or types — additive fields don't require a bump.
-const CurrentSchemaVersion = "1.0"
+const CurrentSchemaVersion = "2.0"
 
 // ScanResult is the full scan output.
 type ScanResult struct {

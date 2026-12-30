@@ -1,0 +1,13 @@
+# Release image, built by goreleaser (dockers_v2) from the prebuilt binary.
+# For a local source build use Dockerfile.
+#
+# distroless static: CA certificates, /tmp and a nonroot user whose HOME
+# (/home/nonroot) holds ~/.depfuse. Pinned by digest.
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+ARG TARGETPLATFORM
+COPY $TARGETPLATFORM/depfuse /usr/bin/depfuse
+# BuildKit creates WORKDIR directories owned by USER (nonroot), so a named
+# volume mounted on ~/.depfuse starts writable and caches the intel bundle.
+WORKDIR /home/nonroot/.depfuse
+WORKDIR /project
+ENTRYPOINT ["/usr/bin/depfuse"]

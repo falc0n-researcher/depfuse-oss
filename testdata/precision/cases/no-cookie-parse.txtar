@@ -1,0 +1,7 @@
+# Parses only
+vulnerable: CVE-2024-47764 serialize
+called: no
+deps: cookie@0.6.0
+-- index.js --
+const cookie = require('cookie')
+cookie.parse('a=b')

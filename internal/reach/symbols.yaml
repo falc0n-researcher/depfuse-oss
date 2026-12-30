@@ -1,0 +1,1185 @@
+# Curated vulnerable-symbol data for tier-2 (function-level) reachability.
+#
+# Each entry says which app-code references reach an advisory's vulnerable
+# code. Advisories without an entry are never suppressed: they are reported
+# "potentially reachable" whenever the package is in the dependency tree.
+#
+# Rules for adding an entry (see CONTRIBUTING.md):
+#   - Cite the advisory (and ideally the fix commit) in `source`.
+#   - List every public entry point that reaches the vulnerable code, including
+#     other functions in the same package that call it internally. If that set
+#     is too large or unclear, do not add an entry.
+#   - Prefer over-matching (extra triggers) to under-matching.
+#   - Bump `version` on every change; it is recorded in scan output.
+#
+# Trigger kinds (exactly one per item):
+#   export: name   member of the package root (`_.name`, `{ name }`); "." = module called
+#   module: path   deep import that is itself vulnerable (`lodash/template`)
+#   method: name   `.name(...)` on any receiver, once the package is in use
+#   file: glob     presence of a project file (Go path.Match syntax), matched at the
+#                  scan root or below any directory, so apps in subfolders count
+#   bin: name      an npm script runs the package's command (`vitest`, `npx vitest`)
+#   always: true   any import of the package, or an npm script running a command
+#                  named like the package
+#
+# A package that installs commands must list each one as a `bin` trigger when
+# running it reaches the vulnerable code. Otherwise a script that runs a
+# command named like the package keeps the finding potentially reachable.
+#
+# Optional per entry:
+#   globals:     browser globals the package defines (`$`, `jQuery`)
+#   safeCallers: dependents the advisory itself says are not affected; requires
+#                a `note` quoting the advisory
+#
+# Tier 2 is function-level. Advisories that need a specific option or argument
+# (e.g. sanitize-html's allowedIframeHostnames) are still matched on the
+# function call; the condition is recorded in `note` for the reader.
+version: "2026.12.12-1"
+
+advisories:
+  # ---- lodash -------------------------------------------------------------
+  - id: GHSA-35jh-r3h4-6jhm
+    aliases: [CVE-2021-23337]
+    package: lodash
+    title: Command injection via template
+    source: https://github.com/advisories/GHSA-35jh-r3h4-6jhm
+    triggers:
+      - export: template
+      - method: template # _.chain(x).template() / _(x).template()
+      - module: lodash/template
+      - module: lodash/fp # fp exposes template; usage not traced
+
+  - id: GHSA-r5fr-rjxr-66jc
+    aliases: [CVE-2026-4800]
+    package: lodash
+    title: Code injection via _.template imports key names
+    source: https://github.com/advisories/GHSA-r5fr-rjxr-66jc
+    triggers:
+      - export: template
+      - method: template
+      - module: lodash/template
+      - module: lodash/fp
+
+  - id: GHSA-xxjr-mmjv-4gpg
+    aliases: [CVE-2025-13465]
+    package: lodash
+    title: Prototype pollution in _.unset, _.omit and _.pullAt
+    source: https://github.com/advisories/GHSA-xxjr-mmjv-4gpg
+    triggers:
+      - export: unset
+      - export: omit
+      - export: pullAt
+      - method: unset
+      - method: omit
+      - method: pullAt
+      - module: lodash/unset
+      - module: lodash/omit
+      - module: lodash/pullAt
+      - module: lodash/fp
+
+  # ---- jquery -------------------------------------------------------------
+  - id: GHSA-gxr4-xjj5-5px2
+    aliases: [CVE-2020-11022]
+    package: jquery
+    title: XSS when passing untrusted HTML to DOM manipulation methods
+    source: https://github.com/advisories/GHSA-gxr4-xjj5-5px2
+    note: >-
+      jQuery(html) itself parses HTML through the vulnerable htmlPrefilter, so
+      calling the jQuery function counts, as do all DOM insertion methods.
+    globals: [$, jQuery]
+    triggers:
+      - export: "."
+      - export: parseHTML
+      - method: html
+      - method: append
+      - method: prepend
+      - method: after
+      - method: before
+      - method: replaceWith
+      - method: wrap
+      - method: wrapAll
+      - method: wrapInner
+      - method: appendTo
+      - method: prependTo
+      - method: insertAfter
+      - method: insertBefore
+      - method: replaceAll
+      - method: load
+      - method: htmlPrefilter
+
+  - id: GHSA-jpcq-cgw6-v4j6
+    aliases: [CVE-2020-11023]
+    package: jquery
+    title: XSS when passing HTML containing <option> elements to DOM manipulation methods
+    source: https://github.com/advisories/GHSA-jpcq-cgw6-v4j6
+    globals: [$, jQuery]
+    triggers:
+      - export: "."
+      - export: parseHTML
+      - method: html
+      - method: append
+      - method: prepend
+      - method: after
+      - method: before
+      - method: replaceWith
+      - method: wrap
+      - method: wrapAll
+      - method: wrapInner
+      - method: appendTo
+      - method: prependTo
+      - method: insertAfter
+      - method: insertBefore
+      - method: replaceAll
+      - method: load
+      - method: htmlPrefilter
+
+  - id: GHSA-6c3j-c64m-qhgq
+    aliases: [CVE-2019-11358]
+    package: jquery
+    title: Prototype pollution in jQuery.extend(true, ...)
+    source: https://github.com/advisories/GHSA-6c3j-c64m-qhgq
+    note: >-
+      The flaw is in deep jQuery.extend. Ajax settings merging also deep-copies
+      options, so the ajax family is included conservatively.
+    globals: [$, jQuery]
+    triggers:
+      - export: extend
+      - method: extend
+      - export: ajax
+      - export: ajaxSetup
+      - method: ajax
+      - method: ajaxSetup
+
+  # ---- express ------------------------------------------------------------
+  - id: GHSA-qw6h-vgh9-j6wx
+    aliases: [CVE-2024-43796]
+    package: express
+    title: XSS via response.redirect()
+    source: https://github.com/advisories/GHSA-qw6h-vgh9-j6wx
+    triggers:
+      - method: redirect
+
+  - id: GHSA-rv95-896h-c2vc
+    aliases: [CVE-2024-29041]
+    package: express
+    title: Open redirect with malformed URLs in res.location() and res.redirect()
+    source: https://github.com/advisories/GHSA-rv95-896h-c2vc
+    triggers:
+      - method: location
+      - method: redirect
+
+  # ---- body-parser --------------------------------------------------------
+  - id: GHSA-qwcr-r2fm-qrc7
+    aliases: [CVE-2024-45590]
+    package: body-parser
+    title: Denial of service when URL encoding is enabled
+    source: https://github.com/advisories/GHSA-qwcr-r2fm-qrc7
+    note: express.urlencoded() wraps this parser; that path is through express, not app code.
+    triggers:
+      - export: urlencoded
+      - method: urlencoded
+      - module: body-parser/lib/types/urlencoded
+
+  # ---- cookie -------------------------------------------------------------
+  - id: GHSA-pxg6-pf52-xh8x
+    aliases: [CVE-2024-47764]
+    package: cookie
+    title: Cookie name, path and domain accept out-of-bounds characters in serialize()
+    source: https://github.com/advisories/GHSA-pxg6-pf52-xh8x
+    note: express res.cookie() calls cookie.serialize; that path is through express.
+    triggers:
+      - export: serialize
+
+  # ---- next ---------------------------------------------------------------
+  - id: GHSA-f82v-jwr5-mffw
+    aliases: [CVE-2025-29927]
+    package: next
+    title: Authorization bypass in Next.js middleware
+    source: https://github.com/advisories/GHSA-f82v-jwr5-mffw
+    note: Only applications with a middleware file are affected.
+    triggers:
+      - file: middleware.js
+      - file: middleware.ts
+      - file: middleware.jsx
+      - file: middleware.tsx
+      - file: middleware.mjs
+      - file: src/middleware.js
+      - file: src/middleware.ts
+      - file: src/middleware.jsx
+      - file: src/middleware.tsx
+      - file: src/middleware.mjs
+
+  - id: GHSA-4342-x723-ch2f
+    aliases: [CVE-2025-57822]
+    package: next
+    title: Improper middleware redirect handling leads to SSRF
+    source: https://github.com/advisories/GHSA-4342-x723-ch2f
+    note: Only applications with a middleware file are affected.
+    triggers:
+      - file: middleware.js
+      - file: middleware.ts
+      - file: middleware.jsx
+      - file: middleware.tsx
+      - file: middleware.mjs
+      - file: src/middleware.js
+      - file: src/middleware.ts
+      - file: src/middleware.jsx
+      - file: src/middleware.tsx
+      - file: src/middleware.mjs
+
+  # ---- sanitize-html (sanitizeHtml(dirty, options) is the whole API) --------
+  - id: GHSA-3j7m-hmh3-9jmp
+    aliases: [CVE-2016-1000237]
+    package: sanitize-html
+    title: Input is not sanitized recursively, allowing XSS
+    source: https://github.com/advisories/GHSA-3j7m-hmh3-9jmp
+    triggers: [{export: "."}]
+
+  - id: GHSA-xc6g-ggrc-qq4r
+    aliases: [CVE-2017-16016]
+    package: sanitize-html
+    title: XSS when allowedTags includes a nonTextTag
+    source: https://github.com/advisories/GHSA-xc6g-ggrc-qq4r
+    note: Requires allowedTags to include a nonTextTag such as textarea.
+    triggers: [{export: "."}]
+
+  - id: GHSA-qhxp-v273-g94h
+    aliases: [CVE-2019-25225]
+    package: sanitize-html
+    title: transformTags output is not sanitized, allowing XSS
+    source: https://github.com/advisories/GHSA-qhxp-v273-g94h
+    note: Requires the transformTags option.
+    triggers: [{export: "."}]
+
+  - id: GHSA-rjqq-98f6-6j3r
+    aliases: [CVE-2021-26539]
+    package: sanitize-html
+    title: IDN hostnames bypass allowedIframeHostnames
+    source: https://github.com/advisories/GHSA-rjqq-98f6-6j3r
+    note: Requires the allowedIframeHostnames option.
+    triggers: [{export: "."}]
+
+  - id: GHSA-mjxr-4v3x-q3m4
+    aliases: [CVE-2021-26540]
+    package: sanitize-html
+    title: allowedIframeHostnames bypass with allowIframeRelativeUrls
+    source: https://github.com/advisories/GHSA-mjxr-4v3x-q3m4
+    note: Requires allowedIframeHostnames with allowIframeRelativeUrls.
+    triggers: [{export: "."}]
+
+  - id: GHSA-cgfm-xwp7-2cvr
+    aliases: [CVE-2022-25887]
+    package: sanitize-html
+    title: ReDoS in HTML comment removal
+    source: https://github.com/advisories/GHSA-cgfm-xwp7-2cvr
+    triggers: [{export: "."}]
+
+  - id: GHSA-rm97-x556-q36h
+    aliases: [CVE-2024-21501]
+    package: sanitize-html
+    title: File enumeration when the style attribute is allowed (backend use)
+    source: https://github.com/advisories/GHSA-rm97-x556-q36h
+    note: Requires the style attribute to be allowed.
+    triggers: [{export: "."}]
+
+  - id: GHSA-jxwj-j7wr-gfrw
+    aliases: [CVE-2026-63670]
+    package: sanitize-html
+    title: Mutation XSS via literal </textarea/> when textarea or xmp is allowed
+    source: https://github.com/advisories/GHSA-jxwj-j7wr-gfrw
+    note: Requires textarea or xmp in allowedTags; the default configuration is not affected.
+    triggers: [{export: "."}]
+
+  - id: GHSA-x3q4-9hxx-gx8m
+    aliases: [CVE-2026-113654]
+    package: sanitize-html
+    title: nonTextTags discard region ends early on an implied close
+    source: https://github.com/advisories/GHSA-x3q4-9hxx-gx8m
+    triggers: [{export: "."}]
+
+  - id: GHSA-cv27-6wvh-8x7j
+    aliases: [CVE-2026-113661]
+    package: sanitize-html
+    title: "meta http-equiv=refresh content keeps javascript: and data: URLs"
+    source: https://github.com/advisories/GHSA-cv27-6wvh-8x7j
+    note: Requires meta with http-equiv and content to be allowed (non-default).
+    triggers: [{export: "."}]
+
+  # ---- jsonwebtoken ---------------------------------------------------------
+  - id: GHSA-c7hr-j4mj-j2w6
+    aliases: [CVE-2015-9235]
+    package: jsonwebtoken
+    title: Verification bypass via attacker-chosen algorithm
+    source: https://github.com/advisories/GHSA-c7hr-j4mj-j2w6
+    triggers: [{export: verify}]
+
+  - id: GHSA-qwph-4952-7xr6
+    aliases: [CVE-2022-23540]
+    package: jsonwebtoken
+    title: Insecure default algorithm in jwt.verify() allows signature bypass
+    source: https://github.com/advisories/GHSA-qwph-4952-7xr6
+    note: Requires no algorithms option and a falsy secret or key.
+    triggers: [{export: verify}]
+
+  - id: GHSA-hjrf-2m68-5959
+    aliases: [CVE-2022-23541]
+    package: jsonwebtoken
+    title: Insecure key retrieval function allows forging tokens (RSA to HMAC)
+    source: https://github.com/advisories/GHSA-hjrf-2m68-5959
+    note: Requires a key retrieval function serving both symmetric and asymmetric keys to jwt.verify().
+    triggers: [{export: verify}]
+
+  - id: GHSA-8cf7-32gw-wr33
+    aliases: [CVE-2022-23539]
+    package: jsonwebtoken
+    title: Unrestricted key types allow legacy, insecure keys
+    source: https://github.com/advisories/GHSA-8cf7-32gw-wr33
+    note: The fix validates key type for both signing and verification, so both are included.
+    triggers: [{export: verify}, {export: sign}]
+
+  # ---- jws ------------------------------------------------------------------
+  - id: GHSA-gjcw-v447-2w7q
+    aliases: [CVE-2016-1000223]
+    package: jws
+    title: Attacker-chosen verification algorithm allows forged tokens
+    source: https://github.com/advisories/GHSA-gjcw-v447-2w7q
+    triggers: [{export: verify}, {export: createVerify}]
+
+  - id: GHSA-869p-cjfg-cm3x
+    aliases: [CVE-2025-65945]
+    package: jws
+    title: Improper HMAC signature verification in createVerify()
+    source: https://github.com/advisories/GHSA-869p-cjfg-cm3x
+    note: >-
+      The advisory states applications using jws.verify() are not affected,
+      and that "auth0/node-jsonwebtoken users fall into this category".
+    safeCallers: [jsonwebtoken]
+    triggers: [{export: createVerify}]
+
+  # ---- express-jwt ----------------------------------------------------------
+  - id: GHSA-6g6m-m6h5-w9gf
+    aliases: [CVE-2020-15084]
+    package: express-jwt
+    title: Authorization bypass when algorithms is not configured
+    source: https://github.com/advisories/GHSA-6g6m-m6h5-w9gf
+    note: Requires no algorithms option together with a jwks-rsa style secret.
+    triggers: [{export: "."}]
+
+  # ---- marsdb ---------------------------------------------------------------
+  - id: GHSA-5mrr-rgp6-x4gr
+    package: marsdb
+    title: Command injection through $where selectors
+    source: https://github.com/advisories/GHSA-5mrr-rgp6-x4gr
+    note: Every query goes through DocumentMatcher, which compiles $where selectors.
+    triggers: [{always: true}]
+
+  # ---- notevil --------------------------------------------------------------
+  - id: GHSA-8g4m-cjm2-96wq
+    aliases: [CVE-2021-23771]
+    package: notevil
+    title: Sandbox escape leading to prototype pollution
+    source: https://github.com/advisories/GHSA-8g4m-cjm2-96wq
+    note: The package's only purpose is evaluating code in the sandbox.
+    triggers: [{always: true}]
+
+  # ---- js-yaml --------------------------------------------------------------
+  - id: GHSA-2883-xcg3-v3hh
+    aliases: [CVE-2026-84375]
+    package: js-yaml
+    title: Empty merge sources bypass maxTotalMergeKeys (CPU exhaustion)
+    source: https://github.com/advisories/GHSA-2883-xcg3-v3hh
+    triggers: &yamlLoad
+      - export: load
+      - export: loadAll
+      - export: safeLoad
+      - export: safeLoadAll
+
+  - id: GHSA-5p4m-2wfm-xmqj
+    package: js-yaml
+    title: Quadratic CPU in !!omap resolution (default schema)
+    source: https://github.com/advisories/GHSA-5p4m-2wfm-xmqj
+    triggers: *yamlLoad
+
+  # ---- file-type ------------------------------------------------------------
+  - id: GHSA-5v7r-6r5c-r473
+    aliases: [CVE-2026-31808]
+    package: file-type
+    title: Infinite loop in the ASF parser on a zero-size sub-header
+    source: https://github.com/advisories/GHSA-5v7r-6r5c-r473
+    note: Every detection entry point runs the full parser chain.
+    triggers:
+      - export: "."
+      - export: fromBuffer
+      - export: fromFile
+      - export: fromStream
+      - export: fromTokenizer
+      - export: fileTypeFromBuffer
+      - export: fileTypeFromFile
+      - export: fileTypeFromStream
+      - export: fileTypeFromTokenizer
+      - export: fileTypeFromBlob
+      - export: stream
+      - export: fileTypeStream
+      - export: FileTypeParser
+
+  # ---- express middleware ---------------------------------------------------
+  - id: GHSA-vc2v-76pw-4v95
+    aliases: [CVE-2026-87776]
+    package: compression
+    title: Memory leak on premature response close
+    source: https://github.com/advisories/GHSA-vc2v-76pw-4v95
+    note: The advisory states all applications using compression are affected.
+    triggers: [{always: true}]
+
+  - id: GHSA-9f6g-j8ch-79g4
+    aliases: [CVE-2026-87859]
+    package: morgan
+    title: Log injection via unescaped double quote in quoted fields
+    source: https://github.com/advisories/GHSA-9f6g-j8ch-79g4
+    triggers: [{always: true}]
+
+  - id: GHSA-jxfw-x594-9x9m
+    aliases: [CVE-2026-15603]
+    package: morgan
+    title: Log forging via unescaped Unicode line separators
+    source: https://github.com/advisories/GHSA-jxfw-x594-9x9m
+    triggers: [{always: true}]
+
+  - id: GHSA-q7qp-rjg7-q26m
+    aliases: [CVE-2026-113872]
+    package: multer
+    title: Process crash from a pending asynchronous fileFilter after teardown
+    source: https://github.com/advisories/GHSA-q7qp-rjg7-q26m
+    note: Requires an asynchronous fileFilter; synchronous filters are not affected.
+    triggers: [{export: "."}]
+
+  # ---- zod ------------------------------------------------------------------
+  - id: GHSA-mrhx-c7xc-m3w5
+    aliases: [CVE-2023-54404]
+    package: zod
+    title: Memory exhaustion validating oversized arrays without a length limit
+    source: https://github.com/advisories/GHSA-mrhx-c7xc-m3w5
+    note: Array schemas are built with z.array() or schema.array(); both are matched.
+    triggers: [{export: array}, {method: array}]
+
+  # ==== added 2026-12-12 from the funnel study's decidable queue ==========
+  # ---- @angular/platform-server ----------------------------------------------
+  - id: GHSA-45q2-gjvg-7973
+    aliases: [CVE-2026-41423]
+    package: "@angular/platform-server"
+    title: "SSRF via protocol-relative and backslash URLs in Angular Platform-Server"
+    source: https://github.com/advisories/GHSA-45q2-gjvg-7973
+    note: "Server-side rendering code; any import counts. Apps that render through @angular/ssr load it as a dependency and are not ruled out."
+    triggers: [{always: true}]
+  - id: GHSA-f67j-2jqw-jpq7
+    aliases: [CVE-2026-101895]
+    package: "@angular/platform-server"
+    title: "Denial of Service (DoS) via Infinite Loop on Malformed DOCTYPE"
+    source: https://github.com/advisories/GHSA-f67j-2jqw-jpq7
+    note: "Server-side rendering code; any import counts. Apps that render through @angular/ssr load it as a dependency and are not ruled out."
+    triggers: [{always: true}]
+  - id: GHSA-f6mr-pjwc-34m4
+    aliases: [CVE-2026-88056]
+    package: "@angular/platform-server"
+    title: "SSRF and Cross-Origin Credential Disclosure via URL Resolution Discrepancy in SSR"
+    source: https://github.com/advisories/GHSA-f6mr-pjwc-34m4
+    note: "Server-side rendering code; any import counts. Apps that render through @angular/ssr load it as a dependency and are not ruled out."
+    triggers: [{always: true}]
+  - id: GHSA-gxx4-3xcv-f8qx
+    aliases: [CVE-2026-50556]
+    package: "@angular/platform-server"
+    title: "Missing `<noscript>` Raw-Text Serialization Escaping leads to Cross-Site Scripting (XSS) in Angular SSR"
+    source: https://github.com/advisories/GHSA-gxx4-3xcv-f8qx
+    note: "Server-side rendering code; any import counts. Apps that render through @angular/ssr load it as a dependency and are not ruled out."
+    triggers: [{always: true}]
+  - id: GHSA-hqr9-c56f-3x7f
+    aliases: [CVE-2026-50555]
+    package: "@angular/platform-server"
+    title: "Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"
+    source: https://github.com/advisories/GHSA-hqr9-c56f-3x7f
+    note: "Server-side rendering code; any import counts. Apps that render through @angular/ssr load it as a dependency and are not ruled out."
+    triggers: [{always: true}]
+  - id: GHSA-j3r3-mxqp-r2p4
+    aliases: [CVE-2026-88058]
+    package: "@angular/platform-server"
+    title: "XSS via Unescaped Processing Instruction (<?...?>) Nodes in Fallback Raw-Content Elements"
+    source: https://github.com/advisories/GHSA-j3r3-mxqp-r2p4
+    note: "Server-side rendering code; any import counts. Apps that render through @angular/ssr load it as a dependency and are not ruled out."
+    triggers: [{always: true}]
+  - id: GHSA-rfh7-fxqc-q52v
+    aliases: [CVE-2026-46417]
+    package: "@angular/platform-server"
+    title: "SSRF via Hostname Hijacking"
+    source: https://github.com/advisories/GHSA-rfh7-fxqc-q52v
+    note: "Server-side rendering code; any import counts. Apps that render through @angular/ssr load it as a dependency and are not ruled out."
+    triggers: [{always: true}]
+  - id: GHSA-v3p8-whq6-r5jg
+    aliases: [CVE-2026-88060]
+    package: "@angular/platform-server"
+    title: "SSR XSS via Unescaped <template> Content Across DocumentFragment Boundaries in Fallback Raw-Content Elements"
+    source: https://github.com/advisories/GHSA-v3p8-whq6-r5jg
+    note: "Server-side rendering code; any import counts. Apps that render through @angular/ssr load it as a dependency and are not ruled out."
+    triggers: [{always: true}]
+  - id: GHSA-vpx6-8pjr-4g3v
+    aliases: [CVE-2026-69149]
+    package: "@angular/platform-server"
+    title: "Missing Fallback Raw-Content Serialization Escaping leads to Cross-Site Scripting (XSS)"
+    source: https://github.com/advisories/GHSA-vpx6-8pjr-4g3v
+    note: "Server-side rendering code; any import counts. Apps that render through @angular/ssr load it as a dependency and are not ruled out."
+    triggers: [{always: true}]
+  - id: GHSA-w739-gvwx-grc3
+    aliases: [CVE-2026-111754]
+    package: "@angular/platform-server"
+    title: "Open Redirect via Protocol-Relative URLs in Server-Side Rendering (SSR)"
+    source: https://github.com/advisories/GHSA-w739-gvwx-grc3
+    note: "Server-side rendering code; any import counts. Apps that render through @angular/ssr load it as a dependency and are not ruled out."
+    triggers: [{always: true}]
+
+  # ---- @angular/router -------------------------------------------------------
+  - id: GHSA-62vg-58rm-qff7
+    aliases: [CVE-2026-111752]
+    package: "@angular/router"
+    title: "Denial of Service via Unmatched Empty-Path Outlet Route Matching in Server-Side Rendering (SSR)"
+    source: https://github.com/advisories/GHSA-62vg-58rm-qff7
+    note: "The flaw needs server-side rendering; any import counts, so client-only apps are over-matched."
+    triggers: [{always: true}]
+  - id: GHSA-ff3f-86qr-9cv3
+    aliases: [CVE-2026-101896]
+    package: "@angular/router"
+    title: "Angular Server-Side Rendering (SSR): Denial of Service via Numeric URL Matrix Parameters"
+    source: https://github.com/advisories/GHSA-ff3f-86qr-9cv3
+    note: "The flaw needs server-side rendering; any import counts, so client-only apps are over-matched."
+    triggers: [{always: true}]
+
+  # ---- @clerk/clerk-js -------------------------------------------------------
+  - id: GHSA-3mm3-wfpv-q85g
+    aliases: [CVE-2025-63700]
+    package: "@clerk/clerk-js"
+    title: "Clerk-js vulnerable to bypass of OAuth authentication flow by manipulating request at OTP verification stage"
+    source: https://github.com/advisories/GHSA-3mm3-wfpv-q85g
+    note: "Authentication flow code; any use counts."
+    triggers: [{always: true}]
+
+  # ---- adm-zip ---------------------------------------------------------------
+  - id: CVE-2026-76845
+    aliases: [GHSA-vwc7-r8mq-g2x9]
+    package: adm-zip
+    title: "Adm-zip 0.5.9 through 0.6.0 Arbitrary File Overwrite via Symlink Following on Extraction"
+    source: https://osv.dev/vulnerability/CVE-2026-76845
+    note: "Only extraction to disk follows symlinks."
+    triggers: [{method: extractAllTo}, {method: extractAllToAsync}, {method: extractEntryTo}]
+
+  # ---- astro -----------------------------------------------------------------
+  - id: GHSA-26w7-cxv4-gfx2
+    package: astro
+    title: "Remote code execution through AVIF image optimization"
+    source: https://github.com/advisories/GHSA-26w7-cxv4-gfx2
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: astro}]
+  - id: GHSA-376h-93r7-7g6f
+    aliases: [CVE-2026-84376]
+    package: astro
+    title: "Authorization bypass from missing path-segment boundary check when stripping the configured base"
+    source: https://github.com/advisories/GHSA-376h-93r7-7g6f
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: astro}]
+  - id: GHSA-4g3v-8h47-v7g6
+    aliases: [CVE-2026-73422]
+    package: astro
+    title: "Reflected XSS via unescaped View Transition animation properties"
+    source: https://github.com/advisories/GHSA-4g3v-8h47-v7g6
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: astro}]
+  - id: GHSA-7pw4-f3q4-r2p2
+    aliases: [CVE-2026-59727]
+    package: astro
+    title: "Cross-site scripting via unescaped transition:* directive values on hydrated islands"
+    source: https://github.com/advisories/GHSA-7pw4-f3q4-r2p2
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: astro}]
+  - id: GHSA-98hj-9722-w3j8
+    aliases: [CVE-2026-114128]
+    package: astro
+    title: "Reflected/Stored XSS via unescaped <script>/<style> tag content in JSX/MDX rendering"
+    source: https://github.com/advisories/GHSA-98hj-9722-w3j8
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: astro}]
+  - id: GHSA-f48w-9m4c-m7f5
+    aliases: [CVE-2026-59729]
+    package: astro
+    title: "XSS via unescaped spread attribute names in renderHTMLElement (incomplete fix for CVE-2026-54298)"
+    source: https://github.com/advisories/GHSA-f48w-9m4c-m7f5
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: astro}]
+  - id: GHSA-mh32-jxcr-mh9f
+    aliases: [CVE-2026-126361]
+    package: astro
+    title: "XSS via attribute injection in dynamic tag names"
+    source: https://github.com/advisories/GHSA-mh32-jxcr-mh9f
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: astro}]
+  - id: GHSA-r3h5-4585-7x3w
+    aliases: [CVE-2026-126364]
+    package: astro
+    title: "Image endpoint in @astrojs/node can read files from a case-variant sibling of the output directory on case-sensitive filesystems"
+    source: https://github.com/advisories/GHSA-r3h5-4585-7x3w
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: astro}]
+
+  # ---- bootstrap -------------------------------------------------------------
+  - id: CVE-2024-6485
+    aliases: [GHSA-vxmc-5x29-h64v]
+    package: bootstrap
+    title: "Bootstrap Cross-Site Scripting (XSS) vulnerability for data-* attributes"
+    source: https://osv.dev/vulnerability/CVE-2024-6485
+    note: "The flaw is in Bootstrap's JavaScript plugins; any import, including CSS-only imports, counts."
+    triggers: [{always: true}]
+
+  # ---- bun -------------------------------------------------------------------
+  - id: GHSA-4j66-8f4r-3pjx
+    aliases: [CVE-2025-8022]
+    package: bun
+    title: "Bun vulnerable to OS Command Injection"
+    source: https://github.com/advisories/GHSA-4j66-8f4r-3pjx
+    note: "Any use counts."
+    triggers: [{always: true}, {bin: bun}]
+
+  # ---- cli -------------------------------------------------------------------
+  - id: GHSA-6cpc-mj5c-m9rq
+    aliases: [CVE-2016-10538]
+    package: cli
+    title: "Arbitrary File Write in cli"
+    source: https://github.com/advisories/GHSA-6cpc-mj5c-m9rq
+    note: "Any use counts."
+    triggers: [{always: true}]
+
+  # ---- dompurify -------------------------------------------------------------
+  - id: CVE-2026-65901
+    aliases: [GHSA-x4vx-rjvf-j5p4]
+    package: dompurify
+    title: "3.4.6 Cross-Site Scripting via IN_PLACE nodeName"
+    source: https://osv.dev/vulnerability/CVE-2026-65901
+    note: "The vulnerable code is on the package's main parse/extract path; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-hrxw-jjj6-2g2j
+    aliases: [CVE-2026-144292]
+    package: dompurify
+    title: "SAFE_FOR_TEMPLATES bypass: nested <form> makes a template expression reassemble when sanitized output is reparsed"
+    source: https://github.com/advisories/GHSA-hrxw-jjj6-2g2j
+    note: "The vulnerable code is on the package's main parse/extract path; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-v8jm-5vwx-cfxm
+    aliases: [CVE-2025-15599]
+    package: dompurify
+    title: "Contains a Cross-site Scripting vulnerability"
+    source: https://github.com/advisories/GHSA-v8jm-5vwx-cfxm
+    note: "The vulnerable code is on the package's main parse/extract path; any use counts."
+    triggers: [{always: true}]
+
+  # ---- electron --------------------------------------------------------------
+  - id: GHSA-7m48-wc93-9g85
+    aliases: [CVE-2023-44402]
+    package: electron
+    title: "ASAR Integrity bypass via filetype confusion in electron"
+    source: https://github.com/advisories/GHSA-7m48-wc93-9g85
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: electron}]
+
+  # ---- esbuild ---------------------------------------------------------------
+  - id: GHSA-67mh-4wv8-2f99
+    package: esbuild
+    title: "Esbuild enables any website to send any requests to the development server and read the response"
+    source: https://github.com/advisories/GHSA-67mh-4wv8-2f99
+    note: "Only the development server (serve / context().serve() / --serve) is affected; the command counts because its flags are not read."
+    triggers: [{export: serve}, {method: serve}, {bin: esbuild}]
+
+  # ---- exiftool-vendored -----------------------------------------------------
+  - id: GHSA-cw26-7653-2rp5
+    aliases: [CVE-2026-43893]
+    package: exiftool-vendored
+    title: "Exiftool-vendored vulnerable to argument injection via newline characters in tag names"
+    source: https://github.com/advisories/GHSA-cw26-7653-2rp5
+    note: "The vulnerable code is on the package's main parse/extract path; any use counts."
+    triggers: [{always: true}]
+
+  # ---- extract-zip -----------------------------------------------------------
+  - id: CVE-2026-19693
+    aliases: [GHSA-7pqw-9j4j-h8q3]
+    package: extract-zip
+    title: "Extract-zip arbitrary file write outside the destination directory via a symlink at the final path component"
+    source: https://osv.dev/vulnerability/CVE-2026-19693
+    note: "The package's only API is extraction."
+    triggers: [{always: true}, {bin: extract-zip}]
+  - id: GHSA-jmr9-qjv8-65gv
+    aliases: [CVE-2026-56876]
+    package: extract-zip
+    title: "Extract-zip unvalidated symlink path traversal"
+    source: https://github.com/advisories/GHSA-jmr9-qjv8-65gv
+    note: "The package's only API is extraction."
+    triggers: [{always: true}, {bin: extract-zip}]
+
+  # ---- fast-xml-parser -------------------------------------------------------
+  - id: GHSA-474x-hrwr-fgx4
+    aliases: [CVE-2026-126066]
+    package: fast-xml-parser
+    title: "Quadratic CPU consumption scanning unterminated stop-node tags"
+    source: https://github.com/advisories/GHSA-474x-hrwr-fgx4
+    note: "The vulnerable code is on the package's main parse/extract path; any use counts."
+    triggers: [{always: true}, {bin: fxparser}]
+  - id: GHSA-7cfw-w2rf-f3jc
+    aliases: [CVE-2026-141469]
+    package: fast-xml-parser
+    title: "Quadratic-time (ReDoS-class) denial of service in XMLValidator attribute scanner, default options"
+    source: https://github.com/advisories/GHSA-7cfw-w2rf-f3jc
+    note: "The vulnerable code is on the package's main parse/extract path; any use counts."
+    triggers: [{always: true}, {bin: fxparser}]
+
+  # ---- glob ------------------------------------------------------------------
+  - id: GHSA-3g3m-2fjr-6pw4
+    aliases: [CVE-2026-118773]
+    package: glob
+    title: "AbortSignal cancellation bypass allows post-timeout filesystem traversal"
+    source: https://github.com/advisories/GHSA-3g3m-2fjr-6pw4
+    note: "The vulnerable code is on the package's main parse/extract path; any use counts."
+    triggers: [{always: true}, {bin: glob}]
+  - id: GHSA-c6wh-w8c3-cv3g
+    aliases: [CVE-2026-144291]
+    package: glob
+    title: "Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contains braces"
+    source: https://github.com/advisories/GHSA-c6wh-w8c3-cv3g
+    note: "The vulnerable code is on the package's main parse/extract path; any use counts."
+    triggers: [{always: true}, {bin: glob}]
+  - id: GHSA-qxr8-q827-836c
+    aliases: [CVE-2026-137196]
+    package: glob
+    title: "`ignore` patterns lack the braceExpandMax limit applied to `pattern`"
+    source: https://github.com/advisories/GHSA-qxr8-q827-836c
+    note: "The vulnerable code is on the package's main parse/extract path; any use counts."
+    triggers: [{always: true}, {bin: glob}]
+
+  # ---- image-size ------------------------------------------------------------
+  - id: GHSA-5p2g-fcmc-qvqq
+    aliases: [CVE-2025-71329]
+    package: image-size
+    title: "JXL and HEIF parsers allow denial of service through infinite loops"
+    source: https://github.com/advisories/GHSA-5p2g-fcmc-qvqq
+    note: "The vulnerable code is on the package's main parse/extract path; any use counts."
+    triggers: [{always: true}, {bin: image-size}]
+  - id: GHSA-w3rx-r6r6-pgpr
+    aliases: [CVE-2025-71330]
+    package: image-size
+    title: "ICNS parser allows denial of service through an infinite loop"
+    source: https://github.com/advisories/GHSA-w3rx-r6r6-pgpr
+    note: "The vulnerable code is on the package's main parse/extract path; any use counts."
+    triggers: [{always: true}, {bin: image-size}]
+
+  # ---- jsonata ---------------------------------------------------------------
+  - id: GHSA-663r-x48j-fg8p
+    aliases: [CVE-2026-12208]
+    package: jsonata
+    title: "Function Binding Prototype Pollution via hasOwnProperty Override"
+    source: https://github.com/advisories/GHSA-663r-x48j-fg8p
+    note: "The vulnerable code is on the package's main parse/extract path; any use counts."
+    triggers: [{always: true}]
+
+  # ---- liquidjs --------------------------------------------------------------
+  - id: CVE-2026-33285
+    aliases: [GHSA-9r5m-9576-7f6x]
+    package: liquidjs
+    title: "MemoryLimit Bypass through Negative Range Values Leads to Process Crash"
+    source: https://osv.dev/vulnerability/CVE-2026-33285
+    note: "The vulnerable code is on the package's main parse/extract path; any use counts."
+    triggers: [{always: true}, {bin: liquidjs}, {bin: liquid}]
+
+  # ---- minimatch -------------------------------------------------------------
+  - id: GHSA-3924-r96c-gp9w
+    aliases: [CVE-2026-141514]
+    package: minimatch
+    title: "Proto Key Bypasses Cache-Key Weighting in minimatch's Shared Matcher Cache"
+    source: https://github.com/advisories/GHSA-3924-r96c-gp9w
+    note: "The vulnerable code is on the package's main parse/extract path; any use counts."
+    triggers: [{always: true}]
+
+  # ---- moment-timezone -------------------------------------------------------
+  - id: GHSA-56x4-j7p9-fcf9
+    package: moment-timezone
+    title: "Command Injection in moment-timezone"
+    source: https://github.com/advisories/GHSA-56x4-j7p9-fcf9
+    note: "Any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-v78c-4p63-2j6c
+    package: moment-timezone
+    title: "Cleartext Transmission of Sensitive Information in moment-timezone"
+    source: https://github.com/advisories/GHSA-v78c-4p63-2j6c
+    note: "Any use counts."
+    triggers: [{always: true}]
+
+  # ---- next ------------------------------------------------------------------
+  - id: CVE-2026-75604
+    aliases: [GHSA-p293-qw3h-jr36]
+    package: next
+    title: "Unauthenticated Remote Code Execution on windows-hosted servers"
+    source: https://osv.dev/vulnerability/CVE-2026-75604
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: next}]
+  - id: GHSA-2464-fhr4-w9xw
+    package: next
+    title: "Unauthenticated Remote Code Execution in Image Optimization API when SVG files are used"
+    source: https://github.com/advisories/GHSA-2464-fhr4-w9xw
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: next}]
+  - id: GHSA-2xp9-vwfh-vxw4
+    package: next
+    title: "Unauthenticated Remote Code Execution in Image Optimization API when AVIF files are used"
+    source: https://github.com/advisories/GHSA-2xp9-vwfh-vxw4
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: next}]
+  - id: GHSA-39w2-rjm5-chcv
+    aliases: [CVE-2026-94486]
+    package: next
+    title: "Next.js has information disclosure in development server's Model Context Protocol endpoint"
+    source: https://github.com/advisories/GHSA-39w2-rjm5-chcv
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: next}]
+  - id: GHSA-3x4c-7xq6-9pq8
+    aliases: [CVE-2026-27980]
+    package: next
+    title: "Unbounded next/image disk cache growth can exhaust storage"
+    source: https://github.com/advisories/GHSA-3x4c-7xq6-9pq8
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: next}]
+  - id: GHSA-4jqv-mc3x-m676
+    aliases: [CVE-2026-94543]
+    package: next
+    title: "Next.js has cache poisoning of SSG and ISR pages in self-hosted applications"
+    source: https://github.com/advisories/GHSA-4jqv-mc3x-m676
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: next}]
+  - id: GHSA-673q-mjm6-r5xr
+    package: next
+    title: "Unauthenticated Remote Code Execution in `use cache` functions returning typed arrays"
+    source: https://github.com/advisories/GHSA-673q-mjm6-r5xr
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: next}]
+  - id: GHSA-7qx7-33qx-rqx2
+    aliases: [CVE-2026-119347]
+    package: next
+    title: "SVG rejection bypass in the image optimization"
+    source: https://github.com/advisories/GHSA-7qx7-33qx-rqx2
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: next}]
+  - id: GHSA-cjq9-62q9-8jv4
+    aliases: [CVE-2026-94483]
+    package: next
+    title: "Next.js has Server-Side Request Forgery in Image Optimization"
+    source: https://github.com/advisories/GHSA-cjq9-62q9-8jv4
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: next}]
+  - id: GHSA-f3mh-rxg3-f5g2
+    aliases: [CVE-2026-119346]
+    package: next
+    title: "HttpOnly cookie exposure through internal response header on Next.js Edge runtime routes"
+    source: https://github.com/advisories/GHSA-f3mh-rxg3-f5g2
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: next}]
+  - id: GHSA-f87g-xv8r-7p7x
+    aliases: [CVE-2026-94485]
+    package: next
+    title: "Next.js has information disclosure in App Router metadata image routes via dynamicParams bypass"
+    source: https://github.com/advisories/GHSA-f87g-xv8r-7p7x
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: next}]
+  - id: GHSA-g5qg-72qw-gw5v
+    aliases: [CVE-2025-57752]
+    package: next
+    title: "Next.js Affected by Cache Key Confusion for Image Optimization API Routes"
+    source: https://github.com/advisories/GHSA-g5qg-72qw-gw5v
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: next}]
+  - id: GHSA-ggv3-7p47-pfv8
+    aliases: [CVE-2026-29057]
+    package: next
+    title: "HTTP request smuggling in rewrites"
+    source: https://github.com/advisories/GHSA-ggv3-7p47-pfv8
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: next}]
+  - id: GHSA-mcj8-r9mp-w47p
+    aliases: [CVE-2026-94484]
+    package: next
+    title: "Next.js has cache poisoning in SSG/ISR rendering that leads to cross-user content substitution and persistent denial of service"
+    source: https://github.com/advisories/GHSA-mcj8-r9mp-w47p
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: next}]
+  - id: GHSA-p3m5-59mp-jv5r
+    aliases: [CVE-2026-94482]
+    package: next
+    title: "Denial of Service in App Router using Server Actions"
+    source: https://github.com/advisories/GHSA-p3m5-59mp-jv5r
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: next}]
+  - id: GHSA-pc58-hwjq-p385
+    aliases: [CVE-2026-119348]
+    package: next
+    title: "Cross-client response injection and disclosure in self-hosted Next.js applications forwarding fetched responses"
+    source: https://github.com/advisories/GHSA-pc58-hwjq-p385
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: next}]
+  - id: GHSA-rhh4-g77r-r9qj
+    aliases: [CVE-2026-119349]
+    package: next
+    title: "Cross-user cache disclosure and poisoning in Next.js use cache with binary arguments"
+    source: https://github.com/advisories/GHSA-rhh4-g77r-r9qj
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: next}]
+  - id: GHSA-vc7v-qv4w-wrv8
+    aliases: [CVE-2026-119351]
+    package: next
+    title: "Cache leak across root param values in nested 'use cache' functions via delayed inner stream metadata"
+    source: https://github.com/advisories/GHSA-vc7v-qv4w-wrv8
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: next}]
+  - id: GHSA-vcvr-r3jv-pc5j
+    package: next
+    title: "Remote Code Execution in next/og ImageResponse"
+    source: https://github.com/advisories/GHSA-vcvr-r3jv-pc5j
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: next}]
+  - id: GHSA-xv57-4mr9-wg8v
+    aliases: [CVE-2025-55173]
+    package: next
+    title: "Next.js Content Injection Vulnerability for Image Optimization"
+    source: https://github.com/advisories/GHSA-xv57-4mr9-wg8v
+    note: "Framework code: every app built on it runs the vulnerable path, so any import or command use counts; the advisory's configuration conditions are not checked."
+    triggers: [{always: true}, {bin: next}]
+
+  # ---- node-forge ------------------------------------------------------------
+  - id: GHSA-6889-vf6x-f3g5
+    aliases: [CVE-2026-125335]
+    package: node-forge
+    title: "Ed25519 signature verification accepts small-order public keys"
+    source: https://github.com/advisories/GHSA-6889-vf6x-f3g5
+    note: "Any use counts; the affected module (ed25519, http, tls, rsa) is not checked."
+    triggers: [{always: true}]
+  - id: GHSA-6cv4-p8m7-4r25
+    aliases: [CVE-2026-125333]
+    package: node-forge
+    title: "ReDoS in forge.http response header and cookie trimming"
+    source: https://github.com/advisories/GHSA-6cv4-p8m7-4r25
+    note: "Any use counts; the affected module (ed25519, http, tls, rsa) is not checked."
+    triggers: [{always: true}]
+  - id: GHSA-j8rw-jp99-435v
+    aliases: [CVE-2026-125334]
+    package: node-forge
+    title: "TLS client crash on a handshake record received without a session"
+    source: https://github.com/advisories/GHSA-j8rw-jp99-435v
+    note: "Any use counts; the affected module (ed25519, http, tls, rsa) is not checked."
+    triggers: [{always: true}]
+  - id: GHSA-w4xr-hqv8-ch44
+    aliases: [CVE-2026-125332]
+    package: node-forge
+    title: "TLS client crash on an unsupported ServerHello compression method"
+    source: https://github.com/advisories/GHSA-w4xr-hqv8-ch44
+    note: "Any use counts; the affected module (ed25519, http, tls, rsa) is not checked."
+    triggers: [{always: true}]
+  - id: GHSA-w73w-hhm4-q25p
+    aliases: [CVE-2026-140099]
+    package: node-forge
+    title: "RSA multi-prime private keys are read as two-prime keys, and signatures leak a factor of the modulus"
+    source: https://github.com/advisories/GHSA-w73w-hhm4-q25p
+    note: "Any use counts; the affected module (ed25519, http, tls, rsa) is not checked."
+    triggers: [{always: true}]
+
+  # ---- simple-git ------------------------------------------------------------
+  - id: GHSA-858h-whjf-mvg5
+    aliases: [CVE-2026-102827]
+    package: simple-git
+    title: "Unsafe-operations plugin bypass via git long-option abbreviation (--receive-p/--exe) -> command execution (residual of CVE-2026-28291)"
+    source: https://github.com/advisories/GHSA-858h-whjf-mvg5
+    note: "The vulnerable code is on the package's main parse/extract path; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-g4wm-2vf7-vfgr
+    aliases: [CVE-2026-102826]
+    package: simple-git
+    title: "Allows command execution through unblocked Git configuration includes"
+    source: https://github.com/advisories/GHSA-g4wm-2vf7-vfgr
+    note: "The vulnerable code is on the package's main parse/extract path; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-hffm-xvc3-vprc
+    aliases: [CVE-2026-6951]
+    package: simple-git
+    title: "Is vulnerable to Remote Code Execution"
+    source: https://github.com/advisories/GHSA-hffm-xvc3-vprc
+    note: "The vulnerable code is on the package's main parse/extract path; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-x6jw-m9v5-85vh
+    aliases: [CVE-2026-102828]
+    package: simple-git
+    title: "Unsafe-operation guard does not block trailer command configuration"
+    source: https://github.com/advisories/GHSA-x6jw-m9v5-85vh
+    note: "The vulnerable code is on the package's main parse/extract path; any use counts."
+    triggers: [{always: true}]
+
+  # ---- tar -------------------------------------------------------------------
+  - id: GHSA-25mm-r35j-6hgm
+    aliases: [CVE-2026-140252]
+    package: tar
+    title: "Node-tar UnpackSync never completes sync-stream extraction after any failing entry (PEND/UNPEND imbalance)"
+    source: https://github.com/advisories/GHSA-25mm-r35j-6hgm
+    note: "Every reported flaw is in archive parsing or extraction; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-343g-5v7x-x325
+    aliases: [CVE-2026-140118]
+    package: tar
+    title: "Uncapped linkpath drives quadratic getDirs in async path reservation causing uncatchable OOM DoS"
+    source: https://github.com/advisories/GHSA-343g-5v7x-x325
+    note: "Every reported flaw is in archive parsing or extraction; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-3wwj-8j6r-q339
+    aliases: [CVE-2026-140250]
+    package: tar
+    title: "Symlink containment bypass via chained symlinks lets tar.x() create links that resolve outside the extraction directory (regression since 7.5.5)"
+    source: https://github.com/advisories/GHSA-3wwj-8j6r-q339
+    note: "Every reported flaw is in archive parsing or extraction; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-4pf9-5fpx-xmr6
+    aliases: [CVE-2026-140249]
+    package: tar
+    title: "Symlink target escapes the extraction directory through an in-archive symlink chain"
+    source: https://github.com/advisories/GHSA-4pf9-5fpx-xmr6
+    note: "Every reported flaw is in archive parsing or extraction; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-5qxq-cgm8-6j7r
+    aliases: [CVE-2026-140119]
+    package: tar
+    title: "Node-tar async extract: deep symlink linkpath reaches quadratic getDirs, causing uncatchable heap-exhaustion DoS"
+    source: https://github.com/advisories/GHSA-5qxq-cgm8-6j7r
+    note: "Every reported flaw is in archive parsing or extraction; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-6wwr-g865-f46r
+    aliases: [CVE-2026-140248]
+    package: tar
+    title: "Nested symlink target can escape node-tar extraction root"
+    source: https://github.com/advisories/GHSA-6wwr-g865-f46r
+    note: "Every reported flaw is in archive parsing or extraction; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-72fp-85cc-g945
+    aliases: [CVE-2026-140241]
+    package: tar
+    title: "Node-tar crashes the process with an uncaught exception on a 4-byte zstd magic header when the Node runtime lacks native zstd"
+    source: https://github.com/advisories/GHSA-72fp-85cc-g945
+    note: "Every reported flaw is in archive parsing or extraction; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-7c32-79xj-j3jp
+    aliases: [CVE-2026-140240]
+    package: tar
+    title: "A small archive exhausts memory or CPU through path-reservation bookkeeping"
+    source: https://github.com/advisories/GHSA-7c32-79xj-j3jp
+    note: "Every reported flaw is in archive parsing or extraction; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-9239-v992-p74f
+    aliases: [CVE-2026-140229]
+    package: tar
+    title: "Denial of service via unbounded memory allocation bypassing maxDecompressionRatio"
+    source: https://github.com/advisories/GHSA-9239-v992-p74f
+    note: "Every reported flaw is in archive parsing or extraction; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-98v3-7xjr-fg83
+    aliases: [CVE-2026-140251]
+    package: tar
+    title: "Node-tar async extraction deadlocks permanently when an entry's linkpath is a hierarchical relative of its own path"
+    source: https://github.com/advisories/GHSA-98v3-7xjr-fg83
+    note: "Every reported flaw is in archive parsing or extraction; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-9hmx-4f52-v64x
+    aliases: [CVE-2026-140231]
+    package: tar
+    title: "Decompression within the ratio limit is buffered in memory without backpressure, and zero-size entries queue without bound"
+    source: https://github.com/advisories/GHSA-9hmx-4f52-v64x
+    note: "Every reported flaw is in archive parsing or extraction; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-ffhw-4r4q-5cwv
+    aliases: [CVE-2026-140239]
+    package: tar
+    title: "Global PAX extended header injects attacker-controlled linkpath into tar.Parser entries, bypassing strict-mode validation"
+    source: https://github.com/advisories/GHSA-ffhw-4r4q-5cwv
+    note: "Every reported flaw is in archive parsing or extraction; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-gvrf-jx37-rjv5
+    aliases: [CVE-2026-140247]
+    package: tar
+    title: "Symlink linkpath escape check is lexical: '..' after an in-archive symlink creates symlinks outside the extraction directory"
+    source: https://github.com/advisories/GHSA-gvrf-jx37-rjv5
+    note: "Every reported flaw is in archive parsing or extraction; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-hqgx-p3r3-2cfg
+    aliases: [CVE-2026-140246]
+    package: tar
+    title: "SymbolicLink extraction escapes the extraction directory on non-Windows hosts via a backslash separator differential"
+    source: https://github.com/advisories/GHSA-hqgx-p3r3-2cfg
+    note: "Every reported flaw is in archive parsing or extraction; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-jmj2-9c5q-vw73
+    aliases: [CVE-2026-140245]
+    package: tar
+    title: "Symlink linkpath containment bypass via entry paths ending in '/.'"
+    source: https://github.com/advisories/GHSA-jmj2-9c5q-vw73
+    note: "Every reported flaw is in archive parsing or extraction; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-mhqm-9wj8-w7r4
+    aliases: [CVE-2026-140244]
+    package: tar
+    title: "Symlink containment bypass via nested symlink + '..' (lexical linkpath check)"
+    source: https://github.com/advisories/GHSA-mhqm-9wj8-w7r4
+    note: "Every reported flaw is in archive parsing or extraction; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-mpg7-vg3p-wc3m
+    aliases: [CVE-2026-140238]
+    package: tar
+    title: "Newline injection in PAX extended-header records enables entry-attribute forgery (path overwrite \u2192 npm postinstall RCE on Windows)"
+    source: https://github.com/advisories/GHSA-mpg7-vg3p-wc3m
+    note: "Every reported flaw is in archive parsing or extraction; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-p96f-8xj2-g85p
+    aliases: [CVE-2026-140237]
+    package: tar
+    title: "ReadEntry pending PAX size reapplication permits metadata-body file smuggling "
+    source: https://github.com/advisories/GHSA-p96f-8xj2-g85p
+    note: "Every reported flaw is in archive parsing or extraction; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-qv2w-fc3h-pm27
+    aliases: [CVE-2026-140236]
+    package: tar
+    title: "Archive framing differential from PAX size still being applied to GNU/PAX meta entries via ReadEntry and related size/precedence inconsistencies"
+    source: https://github.com/advisories/GHSA-qv2w-fc3h-pm27
+    note: "Every reported flaw is in archive parsing or extraction; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-rgjp-p5j7-w36x
+    aliases: [CVE-2026-140235]
+    package: tar
+    title: "Node-tar parses PAX extended headers by newline-splitting instead of length-delimiting, causing record dropping and forged-field injection"
+    source: https://github.com/advisories/GHSA-rgjp-p5j7-w36x
+    note: "Every reported flaw is in archive parsing or extraction; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-wpwg-r92p-fjjh
+    aliases: [CVE-2026-140234]
+    package: tar
+    title: "Incomplete NUL-byte truncation in ustar, GNU, and PAX names causes name differentials and async crashes"
+    source: https://github.com/advisories/GHSA-wpwg-r92p-fjjh
+    note: "Every reported flaw is in archive parsing or extraction; any use counts."
+    triggers: [{always: true}]
+  - id: GHSA-xm6h-2993-3ch9
+    aliases: [CVE-2026-140230]
+    package: tar
+    title: "Node-tar PathReservations.getDirs() quadratic memory amplification via unbounded symlink linkpath depth \u2014 uncatchable OOM process kill"
+    source: https://github.com/advisories/GHSA-xm6h-2993-3ch9
+    note: "Every reported flaw is in archive parsing or extraction; any use counts."
+    triggers: [{always: true}]
+
+  # ---- vitest ----------------------------------------------------------------
+  - id: GHSA-9crc-q9x8-hgqq
+    aliases: [CVE-2025-24964]
+    package: vitest
+    title: "Vitest allows Remote Code Execution when accessing a malicious website while Vitest API server is listening"
+    source: https://github.com/advisories/GHSA-9crc-q9x8-hgqq
+    note: "Any use counts; whether the API server is enabled is not checked."
+    triggers: [{always: true}, {bin: vitest}]

@@ -11,7 +11,7 @@
 #
 - id: depfuse-scan
   name: Depfuse — exploit-evidence dependency scan
-  entry: depfuse scan . --ci --fail-on P0,P1 --quiet --no-history
+  entry: depfuse scan . --ci --fail-on fix-now --quiet --no-history
   language: golang
   additional_dependencies: ["github.com/falc0n-researcher/depfuse-oss/cmd/depfuse"]
   files: "(package-lock\\.json|yarn\\.lock|pnpm-lock\\.yaml|bun\\.lock)$"

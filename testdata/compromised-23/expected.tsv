@@ -1,0 +1,24 @@
+# kind	package	version
+keyv-wave	@ornikar/eslint-config-formatjs	24.0.2
+keyv-wave	@cacheable/memory	2.2.1
+keyv-wave	qlik-object-conversion	0.17.2
+keyv-wave	@servicetitan/cp-react-hooks	1.115.3
+keyv-wave	@or-sdk/deployments	2.1.6
+keyv-wave	@or-sdk/files-sync-node	0.1.8
+keyv-wave	@nebula.js/cli-serve	7.1.2
+keyv-wave	@umacloud/cli-darwin-arm64	1.0.74
+keyv-wave	@or-sdk/identifiers	0.27.7
+keyv-wave	@ornikar/typed-css-modules-loader	0.8.2
+keyv-wave	@servicetitan/link-item	41.3.7
+keyv-wave	@qlik/embed-runtime	1.6.4
+keyv-wave	keyv	6.0.0
+older	ua-parser-js	0.7.29
+older	coa	2.0.3
+older	rc	1.2.9
+older	event-stream	3.3.6
+older	flatmap-stream	0.1.1
+older	node-ipc	10.1.1
+older	colors	1.4.1
+control	lodash	4.17.20
+control	minimist	1.2.5
+control	node-fetch	2.6.0

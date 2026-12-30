@@ -1,0 +1,9 @@
+# node -e in a package.json script
+vulnerable: CVE-2021-23337 template
+called: yes
+deps: lodash@4.17.20
+run: npm start
+-- package.json --
+{ "scripts": { "start": "node -e \"require('lodash').template('hi')\"" } }
+-- index.js --
+console.log('unused')

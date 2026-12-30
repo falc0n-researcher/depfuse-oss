@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/falc0n-researcher/depfuse-oss/internal/remediation"
 	"github.com/falc0n-researcher/depfuse-oss/pkg/models"
 )
 
@@ -108,6 +109,11 @@ type osvVuln struct {
 	Severity   []osvSeverity `json:"severity"`
 	Affected   []osvAffected `json:"affected"`
 	References []osvRef      `json:"references"`
+	// DatabaseSpecific carries GitHub's CWE ids, used to spot advisories
+	// filed as embedded malicious code.
+	DatabaseSpecific struct {
+		CWEIDs []string `json:"cwe_ids"`
+	} `json:"database_specific"`
 }
 
 type osvSeverity struct {
@@ -237,7 +243,7 @@ func (c *Client) MatchComponents(ctx context.Context, components []models.Compon
 		for j, res := range results {
 			for _, idx := range chunk[j].indices {
 				comp := components[idx]
-				matches := normalizeVulns(res.Vulns)
+				matches := normalizeVulns(res.Vulns, comp.Name, comp.Version)
 				key := cacheKey(comp)
 				c.cache[key] = matches
 				out[idx] = ComponentMatch{Component: comp, Matches: matches}
@@ -318,18 +324,16 @@ func (c *Client) queryBatchOnce(ctx context.Context, queries []query) ([]result,
 	return br.Results, nil
 }
 
-func normalizeVulns(vulns []osvVuln) []models.CveMatch {
-	seen := map[string]bool{}
+// normalizeVulns converts OSV records for one package version (version is
+// empty for a whole-package catalog). Advisories sharing a CVE are merged.
+func normalizeVulns(vulns []osvVuln, pkg, version string) []models.CveMatch {
+	seen := map[string]int{}
 	var out []models.CveMatch
 	for _, v := range vulns {
 		cveID := canonicalCVE(v.ID, v.Aliases)
 		if cveID == "" {
 			cveID = v.ID // use OSV/GHSA id when no CVE alias exists
 		}
-		if seen[cveID] {
-			continue
-		}
-		seen[cveID] = true
 		var published time.Time
 		if v.Published != "" {
 			published, _ = time.Parse(time.RFC3339, v.Published)
@@ -345,7 +349,9 @@ func normalizeVulns(vulns []osvVuln) []models.CveMatch {
 			}
 		}
 		var fixed []string
+		var affected []models.AffectedPackage
 		for _, aff := range v.Affected {
+			var own []string
 			for _, rng := range aff.Ranges {
 				if rng.Type == "GIT" {
 					continue
@@ -353,8 +359,16 @@ func normalizeVulns(vulns []osvVuln) []models.CveMatch {
 				for _, ev := range rng.Events {
 					if ev.Fixed != "" {
 						fixed = append(fixed, ev.Fixed)
+						own = append(own, ev.Fixed)
 					}
 				}
+			}
+			if aff.Package.Name != "" {
+				p := models.AffectedPackage{Name: aff.Package.Name, Ecosystem: strings.ToLower(aff.Package.Ecosystem), FixedVersions: own}
+				if len(own) > 0 {
+					p.FixedVersion = own[0]
+				}
+				affected = append(affected, p)
 			}
 		}
 		ghsa := ""
@@ -366,17 +380,25 @@ func normalizeVulns(vulns []osvVuln) []models.CveMatch {
 				ghsa = a
 			}
 		}
-		out = append(out, models.CveMatch{
-			CVEID:         cveID,
-			OSVID:         v.ID,
-			GHSAID:        ghsa,
-			Aliases:       v.Aliases,
-			Summary:       v.Summary,
-			Severity:      severity,
-			Published:     published,
-			FixedVersions: fixed,
-			References:    refs,
-		})
+		m := models.CveMatch{
+			CVEID:            cveID,
+			OSVID:            v.ID,
+			GHSAID:           ghsa,
+			Aliases:          v.Aliases,
+			Summary:          v.Summary,
+			Severity:         severity,
+			Published:        published,
+			FixedVersions:    fixed,
+			References:       refs,
+			Malicious:        models.MaliciousAdvisory(v.ID, v.Summary, v.Aliases, v.DatabaseSpecific.CWEIDs),
+			AffectedPackages: affected,
+		}
+		if i, dup := seen[cveID]; dup {
+			remediation.MergeAdvisories(&out[i], m, pkg, version)
+			continue
+		}
+		seen[cveID] = len(out)
+		out = append(out, m)
 	}
 	return out
 }
@@ -416,7 +438,7 @@ func (c *Client) EnrichFromQuery(ctx context.Context, comp models.Component, mat
 	if err := json.Unmarshal(data, &qr); err != nil {
 		return err
 	}
-	full := normalizeVulns(qr.Vulns)
+	full := normalizeVulns(qr.Vulns, comp.Name, comp.Version)
 	byID := map[string]models.CveMatch{}
 	for _, m := range full {
 		byID[m.CVEID] = m
@@ -435,11 +457,15 @@ func (c *Client) EnrichFromQuery(ctx context.Context, comp models.Component, mat
 				continue
 			}
 			if src, ok := byID[k]; ok {
+				matches[i].Malicious = matches[i].Malicious || src.Malicious
 				if matches[i].Summary == "" && src.Summary != "" {
 					matches[i].Summary = src.Summary
 				}
 				if len(matches[i].FixedVersions) == 0 && len(src.FixedVersions) > 0 {
 					matches[i].FixedVersions = src.FixedVersions
+				}
+				if len(matches[i].AffectedPackages) == 0 {
+					matches[i].AffectedPackages = src.AffectedPackages
 				}
 				if matches[i].Severity == "" && src.Severity != "" {
 					matches[i].Severity = src.Severity
@@ -488,7 +514,7 @@ func (c *Client) QueryPackageCatalog(ctx context.Context, name string) ([]models
 	if err := json.Unmarshal(data, &qr); err != nil {
 		return nil, err
 	}
-	return normalizeVulns(qr.Vulns), nil
+	return normalizeVulns(qr.Vulns, name, ""), nil
 }
 
 // FormatUnaffectedPackageNote explains when catalog advisories exist but not for the resolved version.

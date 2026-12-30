@@ -1,0 +1,7 @@
+# Named ES import
+vulnerable: CVE-2024-47764 serialize
+called: yes
+deps: cookie@0.6.0
+-- index.mjs --
+import { serialize } from 'cookie'
+serialize('a', 'b')

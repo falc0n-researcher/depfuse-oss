@@ -1,0 +1,7 @@
+# Writes YAML only
+vulnerable: CVE-2026-84375 load
+called: no
+deps: js-yaml@4.1.0
+-- index.js --
+const yaml = require('js-yaml')
+yaml.dump({ a: 1 })

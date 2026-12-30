@@ -12,7 +12,7 @@ func TestExposureReceiptTransitivePath(t *testing.T) {
 	recs := verdict.BuildReceipts(models.Component{
 		Name: "follow-redirects", Version: "1.15.4",
 		Path: []string{"axios", "follow-redirects"},
-	}, models.CveMatch{}, models.Classification{})
+	}, models.CveMatch{}, models.Classification{}, nil)
 	require.NotEmpty(t, recs)
 	last := recs[len(recs)-1]
 	require.Equal(t, models.ReceiptDependencyPath, last.Kind)
@@ -22,7 +22,7 @@ func TestExposureReceiptTransitivePath(t *testing.T) {
 func TestExposureReceiptDirectLockfile(t *testing.T) {
 	recs := verdict.BuildReceipts(models.Component{
 		Name: "axios", Version: "1.6.0", Path: []string{"axios"},
-	}, models.CveMatch{}, models.Classification{})
+	}, models.CveMatch{}, models.Classification{}, nil)
 	require.NotEmpty(t, recs)
 	last := recs[len(recs)-1]
 	require.Equal(t, models.ReceiptExposure, last.Kind)

@@ -1,0 +1,8 @@
+# Assigned after declaration, in a try block
+vulnerable: CVE-2021-23337 template
+called: yes
+deps: lodash@4.17.20
+-- index.js --
+let _
+try { _ = require('lodash') } catch { _ = null }
+if (_) _.template('hi')

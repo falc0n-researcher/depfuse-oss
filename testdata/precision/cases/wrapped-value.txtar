@@ -1,0 +1,7 @@
+# Method on a wrapped value
+vulnerable: CVE-2021-23337 template
+called: yes
+deps: lodash@4.17.20
+-- index.js --
+const _ = require('lodash')
+_('hi').template()

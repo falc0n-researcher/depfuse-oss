@@ -1,0 +1,66 @@
+{{define "main"}}
+<section class="hero">
+  <div class="wrap">
+    <p class="kicker">Open-source npm scanner · MIT</p>
+    <p class="bignum" aria-hidden="true">86<span class="arrow">→</span><span class="hot">1</span></p>
+    <div class="hero-grid">
+      <div>
+        <h1 class="tagline"><span class="sr">86 </span>dependency CVEs flagged in a real app. <strong>One you actually need to fix.</strong></h1>
+        <p class="lead">Depfuse reads your npm lockfile, checks whether your code calls each advisory's vulnerable functions, and flags only what is reachable <em>and</em> has public exploit evidence. Every verdict cites its receipts.</p>
+        <div class="actions">
+          <a class="btn primary" href="{{.Base}}install/">Get started <span aria-hidden="true">→</span></a>
+          <a class="btn" href="{{.Base}}how-it-works/">How it works</a>
+        </div>
+        <p class="prompt"><span class="badge">RUN</span><span><span class="p">~ $</span> depfuse scan .<span class="cursor" aria-hidden="true"></span></span></p>
+      </div>
+      <div class="frame">
+        <div class="frame-head"><span class="meta">demo_package</span><span class="meta">scan · 2026.12</span></div>
+<pre class="term" aria-label="Example scan output"><code>     86  dependency CVEs flagged
+     │
+     ├─   21  traced to a call site
+     ├─   63  not ruled out
+     ├─    2  not reached <span class="dim">(suppressed)</span>
+     │
+     └─    <span class="hot">1  weaponized: fix these first</span>
+
+  <span class="hot">FIX NOW</span> CVE-2025-29927 · next@15.1.0
+    [Reach] src/middleware.ts
+    [KEV]   known exploited
+    [Nuc]   Nuclei template exists</code></pre>
+      </div>
+    </div>
+  </div>
+  <div class="strip">
+    <div class="wrap">
+      <div class="cell"><span class="v v-fix">Fix now</span><span>Reachable or not ruled out, and weaponized</span></div>
+      <div class="cell"><span class="v v-review">Review</span><span>Reachable or not ruled out, no exploit signal</span></div>
+      <div class="cell"><span class="v v-supp">Suppressed</span><span>No call path to the vulnerable code</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <div class="section-head">
+      <div><p class="kicker">Why it's different</p><h2>Reachability with proof, exploit evidence with receipts.</h2></div>
+    </div>
+    <div class="grid">
+      <div class="card"><div class="card-top"><span class="label">01 · Reach</span></div><h3>Call paths, not guesses</h3><p>Every reachable finding shows the path from your code to the vulnerable function, down to the file.</p></div>
+      <div class="card"><div class="card-top"><span class="label">02 · Evidence</span></div><h3>Cited, never scored</h3><p>VulnCheck KEV, Nuclei, Metasploit, Exploit-DB, public PoCs and EPSS. No CVSS weighting, no language model.</p></div>
+      <div class="card"><div class="card-top"><span class="label">03 · Honest</span></div><h3>Never silently ignored</h3><p>Anything the analysis cannot rule out stays open. Suppressions carry a reason and export to OpenVEX.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <div class="section-head">
+      <div><p class="kicker">The docs</p><h2>Install, scan, gate CI, and know the limits.</h2></div>
+    </div>
+    <div class="grid five">
+      {{range $i, $d := .Site.Docs}}<a class="card" href="{{$.Base}}{{$d.Path}}"><div class="card-top"><span class="label">0{{inc $i}}</span><span class="count label">Docs</span></div><h3>{{$d.Heading}}</h3><p>{{$d.Blurb}}</p><span class="go label">Read →</span></a>
+      {{end}}<a class="card" href="{{.Base}}advisories/"><div class="card-top"><span class="label">05</span><span class="count label">{{len .Site.Advisories}} advisories</span></div><h3>Advisory coverage</h3><p>The npm advisories mapped by hand to their vulnerable functions. Only these can be suppressed.</p><span class="go label">Search →</span></a>
+    </div>
+  </div>
+</section>
+{{end}}

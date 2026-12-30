@@ -23,7 +23,7 @@ func (r *Runner) RunInventory(ctx context.Context, opts Options) ([]models.Compo
 	done("ready")
 	defer store.Close()
 
-	if opts.Offline && !store.HasOSVNPM() && !store.HasOSVCache() {
+	if opts.local() && !store.HasOSVNPM() && !store.HasOSVCache() {
 		fmt.Fprintf(osStderr(), "warning: offline mode but intel.db has no advisory data — CVE annotations will be empty\n")
 	}
 
@@ -48,11 +48,12 @@ func (r *Runner) RunInventory(ctx context.Context, opts Options) ([]models.Compo
 	done(fmt.Sprintf("%d CVE matches", matchCount))
 
 	done = prog.Step("Classify")
-	findings, err := r.classifyAndVerdict(store, componentMatches, opts)
+	findings, err := r.classifyFindings(store, componentMatches)
 	if err != nil {
 		done("failed")
 		return nil, nil, err
 	}
+	applyVerdicts(findings)
 	done(fmt.Sprintf("%d findings", len(findings)))
 
 	return components, findings, nil

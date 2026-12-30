@@ -1,0 +1,56 @@
+{{define "main"}}
+<div class="wrap">
+<section class="page-head">
+  <p class="kicker">Advisory coverage</p>
+  <h1>Which advisories can Depfuse rule out?</h1>
+  <p class="lead">Depfuse can only suppress an advisory as “not reached” when it knows which functions lead to the vulnerable code. These are the npm advisories mapped by hand. Every other advisory stays open, whatever your code does.</p>
+</section>
+<section class="stats" aria-label="Dataset">
+  <div><b>{{len .Site.Advisories}}</b><span>advisories mapped</span></div>
+  <div><b>{{.Site.Packages}}</b><span>npm packages</span></div>
+  <div><b>{{.Site.SymbolsVersion}}</b><span>dataset version</span></div>
+</section>
+<section class="searchbox">
+  <label for="q" class="sr">Search advisories</label>
+  <input id="q" type="search" placeholder="Package, CVE, GHSA or function, e.g. lodash, CVE-2021-23337" autocomplete="off">
+  <p class="hint" id="count" aria-live="polite">{{len .Site.Advisories}} advisories</p>
+</section>
+<ul class="results" id="results">
+{{range .Site.Advisories}}
+  <li data-q="{{.Search}}"><a href="{{$.Base}}advisories/{{.ID}}/">
+    <span class="pkg">{{.Package}}</span>
+    <span class="title">{{.Title}}</span>
+    <span class="ids">{{.ID}}{{range .Aliases}} · {{.}}{{end}}</span>
+  </a></li>
+{{end}}
+</ul>
+<p class="empty" id="empty" hidden>No curated entry matches. That does not make the package safe: advisories without an entry are always treated as potentially reachable.</p>
+<p class="small" style="margin-top:1.5rem">Download the dataset: <a href="{{.Base}}advisories/symbols.yaml">symbols.yaml</a> · <a href="{{.Base}}advisories/symbols.json">symbols.json</a> · SHA-256 <code style="overflow-wrap:anywhere">{{.Site.SymbolsHash}}</code>. Know an advisory's vulnerable functions? <a href="{{.Site.Repo}}/issues" rel="noopener">Open an issue</a> with a source.</p>
+</div>
+<script>
+(function () {
+  var q = document.getElementById('q');
+  var items = Array.prototype.slice.call(document.querySelectorAll('#results li'));
+  var count = document.getElementById('count');
+  var empty = document.getElementById('empty');
+  function update() {
+    var terms = q.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    var shown = 0;
+    items.forEach(function (li) {
+      var hay = li.getAttribute('data-q');
+      var ok = terms.every(function (t) { return hay.indexOf(t) !== -1; });
+      li.hidden = !ok;
+      if (ok) shown++;
+    });
+    count.textContent = terms.length ? shown + ' of ' + items.length + ' advisories' : items.length + ' advisories';
+    empty.hidden = shown !== 0;
+    var url = new URL(location.href);
+    if (q.value) url.searchParams.set('q', q.value); else url.searchParams.delete('q');
+    history.replaceState(null, '', url);
+  }
+  var initial = new URL(location.href).searchParams.get('q');
+  if (initial) { q.value = initial; update(); }
+  q.addEventListener('input', update);
+})();
+</script>
+{{end}}

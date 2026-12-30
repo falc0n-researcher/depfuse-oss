@@ -1,0 +1,7 @@
+# Never redirects
+vulnerable: CVE-2024-43796 redirect
+called: no
+deps: express@4.19.2
+-- index.js --
+const app = require('express')()
+app.get('/', (req, res) => res.send('hi'))

@@ -16,7 +16,7 @@ func TestRenderScanActionEvidenceTable(t *testing.T) {
 		Meta:    models.ScanMeta{ComponentCount: 1, FindingCount: 1},
 		Verbose: true,
 		Summary: models.ScanSummary{
-			Total: 1, P1: 1, FixSoon: 1,
+			Total: 1, P1: 1, FixNow: 1,
 		},
 		Findings: []models.Finding{{
 			Component: models.Component{Name: "advisory-lookup", Version: "n/a", Scope: models.ScopeDev},
@@ -29,12 +29,12 @@ func TestRenderScanActionEvidenceTable(t *testing.T) {
 				},
 				Signals: models.Signals{Nuclei: true, ExploitDB: true},
 			},
-			Verdict: models.VerdictFixSoon,
+			Verdict: models.VerdictFixNow,
 		}},
 	})
 
 	out := buf.String()
-	require.Contains(t, out, "Action required")
+	require.Contains(t, out, "FIX NOW · reachable and weaponized")
 	require.Contains(t, out, "CVE-2025-29927")
 	require.Contains(t, out, "Evidence")
 	require.Contains(t, out, "exploit-db.com/exploits/52124")
@@ -45,16 +45,16 @@ func TestRenderScanDefaultSkipsEvidenceTable(t *testing.T) {
 	var buf bytes.Buffer
 	ui.RenderScan(&buf, models.ScanResult{
 		Meta:    models.ScanMeta{ComponentCount: 1, FindingCount: 1},
-		Summary: models.ScanSummary{Total: 1, P1: 1, FixSoon: 1},
+		Summary: models.ScanSummary{Total: 1, P1: 1, FixNow: 1},
 		Findings: []models.Finding{{
 			Component:      models.Component{Name: "pkg", Version: "1.0.0", Scope: models.ScopeProd, Direct: true},
 			CveMatch:       models.CveMatch{CVEID: "CVE-2025-29927"},
 			Classification: models.Classification{Priority: models.PriorityP1, Signals: models.Signals{Nuclei: true}},
-			Verdict:        models.VerdictFixSoon,
+			Verdict:        models.VerdictFixNow,
 		}},
 	})
 	out := buf.String()
-	require.Contains(t, out, "Action required")
+	require.Contains(t, out, "FIX NOW · reachable and weaponized")
 	require.NotContains(t, out, "│ Source │")
 }
 
@@ -87,4 +87,31 @@ func TestRenderScanActionEvidenceTableHeaders(t *testing.T) {
 		}
 	}
 	require.True(t, sawEvidenceHeader)
+}
+
+func TestRenderScanFunnelAndSuppressedSection(t *testing.T) {
+	var buf bytes.Buffer
+	ui.RenderScan(&buf, models.ScanResult{
+		Meta: models.ScanMeta{ComponentCount: 2, FindingCount: 3},
+		Summary: models.ScanSummary{
+			Total: 3, FixNow: 1, Review: 1, Suppressed: 1,
+			Funnel: &models.Funnel{Flagged: 3, Reachable: 1, PotentiallyReachable: 1, NotReached: 1, Weaponized: 2, FixNow: 1},
+		},
+		Findings: []models.Finding{{
+			Component: models.Component{Name: "jquery", Version: "3.4.1", Scope: models.ScopeProd, Direct: true},
+			CveMatch:  models.CveMatch{CVEID: "CVE-2020-11022", GHSAID: "GHSA-gxr4-xjj5-5px2"},
+			Verdict:   models.VerdictSuppressed,
+			Reachability: &models.Reachability{
+				Status: models.ReachNotReached,
+				Reason: "App code imports jquery but never calls html.",
+			},
+		}},
+	})
+	out := buf.String()
+	require.Contains(t, out, "3  dependency CVEs flagged")
+	require.Contains(t, out, "2  reachable in your code")
+	require.Contains(t, out, "1  reachable AND weaponized")
+	require.Contains(t, out, "You can deprioritize 2 of 3 alerts (66%).")
+	require.Contains(t, out, "SUPPRESSED · not reached")
+	require.Contains(t, out, "never calls html")
 }
