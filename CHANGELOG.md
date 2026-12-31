@@ -8,6 +8,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The GitHub Action's `sarif-path` output was always empty.** SARIF goes to standard output, but the action looked for a file. It now saves the output and returns its path. The pass/fail result was not affected.
+
 ## [1.0.0] - 2026-12-31
 
 First tagged release.

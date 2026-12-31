@@ -85,16 +85,17 @@ runs:
         FORMAT: ${{ inputs.format }}
       run: |
         set +e
-        SARIF_DIR=$(mktemp -d)
+        OUT_DIR=$(mktemp -d)
+        # The chosen format goes to stdout; keep a copy next to the job log.
         depfuse scan "$SCAN_PATH" \
           --ci \
           --fail-on "$FAIL_ON" \
           --format "$FORMAT" \
-          --out-dir "$SARIF_DIR"
-        CODE=$?
+          --out-dir "$OUT_DIR" | tee "$OUT_DIR/depfuse.out"
+        CODE=${PIPESTATUS[0]}
         echo "exit-code=$CODE" >> "$GITHUB_OUTPUT"
-        if [ "$FORMAT" = "sarif" ]; then
-          SARIF_FILE=$(find "$SARIF_DIR" -name '*.sarif' -o -name '*.json' | head -1)
-          echo "sarif-path=$SARIF_FILE" >> "$GITHUB_OUTPUT"
+        if [ "$FORMAT" = "sarif" ] && [ -s "$OUT_DIR/depfuse.out" ]; then
+          mv "$OUT_DIR/depfuse.out" "$OUT_DIR/depfuse.sarif"
+          echo "sarif-path=$OUT_DIR/depfuse.sarif" >> "$GITHUB_OUTPUT"
         fi
         exit $CODE
